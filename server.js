@@ -10,6 +10,9 @@ const { MongoClient } = require('mongodb');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+// 信任反向代理（Render 環境取得真實用戶端 IP 必須開啟）
+app.set('trust proxy', 1);
+
 // ==========================================
 // 環境變數設定（部署至 Render 時請在 Environment Variables 設定）
 // ==========================================
@@ -26,7 +29,6 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 // ==========================================
 // 防休眠專屬輕量介面（不查資料庫、幾乎零流量）
-// 可在 cron-job.org 或 UptimeRobot 設定每 10 分鐘請求 https://你的網址/ping
 // ==========================================
 app.get('/ping', (req, res) => {
     res.status(200).send('OK');
@@ -178,9 +180,9 @@ function tryDecryptConfig(rawStr) {
 // ==========================================
 // 隱藏訊號源管理（前端永遠只拿到不透明 ID，絕不外洩真實網址）
 // ==========================================
-let hiddenDirectSites = new Map();  // siteId -> { id, name, type, api }
-let hiddenRemoteLines = new Map();  // lineId -> { id, name, url }
-let dynamicRemoteSites = new Map(); // siteId -> { id, name, type, api }
+let hiddenDirectSites = new Map();
+let hiddenRemoteLines = new Map();
+let dynamicRemoteSites = new Map();
 let currentRawSourcesText = '';
 
 function hashId(prefix, str) {
@@ -230,7 +232,6 @@ function applyHiddenSourcesFromRaw(rawText) {
 }
 
 async function loadInitialHiddenSources() {
-    // 優先順序 1：資料庫內由管理者後台上傳儲存的訊號源
     const dbSources = await dbStore.getSetting('sources_config');
     if (dbSources) {
         const res = applyHiddenSourcesFromRaw(dbSources);
@@ -238,7 +239,6 @@ async function loadInitialHiddenSources() {
         return;
     }
 
-    // 優先順序 2：Render Secret File（例如 /etc/secrets/20260218.txt）
     if (SOURCES_FILE_PATH && fs.existsSync(SOURCES_FILE_PATH)) {
         try {
             const raw = fs.readFileSync(SOURCES_FILE_PATH, 'utf-8');
@@ -250,7 +250,6 @@ async function loadInitialHiddenSources() {
         }
     }
 
-    // 優先順序 3：環境變數 SOURCES_JSON
     if (process.env.SOURCES_JSON) {
         const res = applyHiddenSourcesFromRaw(process.env.SOURCES_JSON);
         console.log(`✅ 已從環境變數 SOURCES_JSON 載入隱藏訊號源（直鏈: ${res.directCount} 站, 遠端線路: ${res.lineCount} 條）`);
@@ -266,13 +265,13 @@ function resolveSiteById(siteId) {
 }
 
 // ==========================================
-// 管理者 Token 簽發與驗證（無須額外套件）
+// 管理者 Token 簽發與驗證
 // ==========================================
 function signAdminToken() {
     const payload = Buffer.from(JSON.stringify({
         role: 'admin',
         user: ADMIN_USER,
-        exp: Date.now() + 24 * 60 * 60 * 1000 // 24 小時有效
+        exp: Date.now() + 24 * 60 * 60 * 1000
     })).toString('base64url');
     const sig = crypto.createHmac('sha256', JWT_SECRET).update(payload).digest('base64url');
     return `${payload}.${sig}`;
@@ -301,15 +300,84 @@ function requireAdmin(req, res, next) {
 }
 
 // ==========================================
-// 使用者金鑰驗證 + 單機綁定 + 短期快取
+// 防暴力破解：IP 階梯式冷卻 + 錯 10 次封鎖 30 分鐘
 // ==========================================
-const keyCache = new Map(); // keyStr -> { doc, cachedAt }
-const lastUsedThrottle = new Map(); // keyStr -> timestamp
+const ipAuthTracker = new Map(); // ip -> { failCount, cooldownUntil, blockedUntil }
 
-function invalidateKeyCache(keyStr) {
-    if (keyStr) keyCache.delete(keyStr);
-    else keyCache.clear();
+function getClientIp(req) {
+    const forwarded = req.headers['x-forwarded-for'];
+    if (forwarded && typeof forwarded === 'string') {
+        return forwarded.split(',')[0].trim();
+    }
+    return req.ip || req.socket?.remoteAddress || 'unknown';
 }
+
+function getIpSecurityStatus(ip) {
+    const now = Date.now();
+    const rec = ipAuthTracker.get(ip);
+    if (!rec) return { blocked: false, waitSec: 0, failCount: 0 };
+
+    // 1. 檢查是否處於「錯滿10次封鎖30分鐘」期間
+    if (rec.blockedUntil && now < rec.blockedUntil) {
+        return {
+            blocked: true,
+            isIpBanned: true,
+            waitSec: Math.ceil((rec.blockedUntil - now) / 1000),
+            failCount: rec.failCount
+        };
+    }
+
+    // 30 分鐘封鎖期已過，自動解除並重置計數
+    if (rec.blockedUntil && now >= rec.blockedUntil) {
+        ipAuthTracker.delete(ip);
+        return { blocked: false, waitSec: 0, failCount: 0 };
+    }
+
+    // 2. 檢查是否處於階梯式冷卻期
+    if (rec.cooldownUntil && now < rec.cooldownUntil) {
+        return {
+            blocked: true,
+            isIpBanned: false,
+            waitSec: Math.ceil((rec.cooldownUntil - now) / 1000),
+            failCount: rec.failCount
+        };
+    }
+
+    return { blocked: false, waitSec: 0, failCount: rec.failCount };
+}
+
+function recordAuthFailure(ip) {
+    const now = Date.now();
+    const rec = ipAuthTracker.get(ip) || { failCount: 0, cooldownUntil: 0, blockedUntil: 0 };
+    rec.failCount += 1;
+
+    let waitSec = 0;
+    let isIpBanned = false;
+
+    if (rec.failCount >= 10) {
+        // 錯誤達 10 次以上：直接封鎖該 IP 30 分鐘 (1800 秒)
+        waitSec = 30 * 60;
+        rec.blockedUntil = now + waitSec * 1000;
+        rec.cooldownUntil = rec.blockedUntil;
+        isIpBanned = true;
+    } else if (rec.failCount >= 3) {
+        // 錯誤第 3 次等 30 秒，第 4 次 60 秒，第 5 次 120 秒... 錯越多次等越久
+        waitSec = 30 * Math.pow(2, rec.failCount - 3);
+        rec.cooldownUntil = now + waitSec * 1000;
+    }
+
+    ipAuthTracker.set(ip, rec);
+    return { failCount: rec.failCount, waitSec, isIpBanned };
+}
+
+function clearAuthFailure(ip) {
+    ipAuthTracker.delete(ip);
+}
+
+// ==========================================
+// 使用者金鑰驗證 + 單機即時即時比對（不快取綁定狀態，確保 Reset 後換集數秒踢）
+// ==========================================
+const lastUsedThrottle = new Map(); // keyStr -> timestamp
 
 function parseDeviceLabel(ua = '') {
     let os = '未知系統';
@@ -332,32 +400,26 @@ function parseDeviceLabel(ua = '') {
 async function validateUserKey(keyStr, deviceId, userAgent = '', allowBind = false) {
     const cleanKey = (keyStr || '').trim().toUpperCase();
     const cleanDid = (deviceId || '').trim();
-    if (!cleanKey) return { ok: false, code: 401, error: '請輸入通行金鑰' };
-    if (!cleanDid) return { ok: false, code: 401, error: '無法識別裝置，請勿使用受限環境開啟' };
+    if (!cleanKey) return { ok: false, code: 401, error: '請輸入授權金鑰', isWrongKey: false };
+    if (!cleanDid) return { ok: false, code: 401, error: '無法識別裝置，請勿使用受限環境開啟', isWrongKey: false };
 
-    let doc = null;
-    const cached = keyCache.get(cleanKey);
-    if (cached && !allowBind && (Date.now() - cached.cachedAt < 10000)) {
-        doc = cached.doc;
-    } else {
-        doc = await dbStore.findKey(cleanKey);
-        if (doc) keyCache.set(cleanKey, { doc, cachedAt: Date.now() });
-    }
+    // 每次都即時向資料庫比對目前金鑰綁定的 deviceId，確保 Reset 或轉移裝置後舊裝置切換影片立刻失效
+    let doc = await dbStore.findKey(cleanKey);
 
     if (!doc) {
-        return { ok: false, code: 403, error: '無效的通行金鑰，請確認輸入是否正確' };
+        return { ok: false, code: 403, error: '無效的授權金鑰，請確認輸入是否正確', isWrongKey: true };
     }
     if (!doc.isActive) {
-        return { ok: false, code: 403, error: '此金鑰已被管理員停用' };
+        return { ok: false, code: 403, error: '此金鑰已被管理員停用', isWrongKey: false };
     }
     if (doc.expiresAt && Date.now() > doc.expiresAt) {
-        return { ok: false, code: 403, error: '此金鑰已過期，請聯繫管理員續約' };
+        return { ok: false, code: 403, error: '此金鑰已過期，請聯繫管理員續約', isWrongKey: false };
     }
 
     // 單一裝置綁定檢查
     if (!doc.deviceId) {
         if (!allowBind) {
-            return { ok: false, code: 401, error: '此裝置尚未完成啟用綁定，請重新輸入金鑰' };
+            return { ok: false, code: 401, error: '此金鑰已被重置解綁，請重新驗證啟用', isWrongKey: false };
         }
         const now = Date.now();
         const updates = {
@@ -365,7 +427,6 @@ async function validateUserKey(keyStr, deviceId, userAgent = '', allowBind = fal
             deviceInfo: parseDeviceLabel(userAgent),
             lastUsedAt: now
         };
-        // 首次啟用時才開始起算有效期限（Reset 解綁後不重算到期日，防止無限蹭期）
         if (!doc.activatedAt) {
             updates.activatedAt = now;
             if (doc.type === 'timed' && doc.durationDays > 0) {
@@ -374,11 +435,9 @@ async function validateUserKey(keyStr, deviceId, userAgent = '', allowBind = fal
         }
         await dbStore.updateKey(cleanKey, updates);
         doc = { ...doc, ...updates };
-        keyCache.set(cleanKey, { doc, cachedAt: Date.now() });
     } else if (doc.deviceId !== cleanDid) {
-        return { ok: false, code: 403, error: '此金鑰已綁定其他裝置，無法在此裝置使用（如需換機請聯繫管理員 Reset 解綁）' };
+        return { ok: false, code: 403, error: '此金鑰已綁定其他裝置，目前裝置已失效（如需換機請聯繫管理員 Reset 解綁）', isWrongKey: false };
     } else {
-        // 節流更新最後上線時間（每 5 分鐘最多寫一次 DB）
         const lastPing = lastUsedThrottle.get(cleanKey) || 0;
         if (Date.now() - lastPing > 5 * 60 * 1000) {
             lastUsedThrottle.set(cleanKey, Date.now());
@@ -401,14 +460,68 @@ async function requireUserAuth(req, res, next) {
 }
 
 // ==========================================
-// 使用者驗證 API
+// 使用者驗證 API（含防暴力破解冷卻與 IP 封鎖）
 // ==========================================
 app.post('/api/auth/verify', async (req, res) => {
+    const clientIp = getClientIp(req);
+    const ipStatus = getIpSecurityStatus(clientIp);
+
+    if (ipStatus.blocked) {
+        if (ipStatus.isIpBanned) {
+            const mins = Math.ceil(ipStatus.waitSec / 60);
+            return res.status(429).json({
+                ok: false,
+                error: `錯誤次數過多，您的 IP 已被暫時封鎖 30 分鐘（剩餘約 ${mins} 分鐘）`,
+                waitSec: ipStatus.waitSec,
+                isIpBanned: true
+            });
+        }
+        return res.status(429).json({
+            ok: false,
+            error: `嘗試過於頻繁，請等待 ${ipStatus.waitSec} 秒後再試`,
+            waitSec: ipStatus.waitSec,
+            isIpBanned: false
+        });
+    }
+
     const { key, deviceId } = req.body || {};
     const result = await validateUserKey(key, deviceId, req.headers['user-agent'] || '', true);
+
     if (!result.ok) {
-        return res.status(result.code).json({ ok: false, error: result.error });
+        // 若為輸入錯誤金鑰，累計該 IP 錯誤次數並計算冷卻/封鎖時間
+        if (result.isWrongKey) {
+            const penalty = recordAuthFailure(clientIp);
+            if (penalty.isIpBanned) {
+                return res.status(429).json({
+                    ok: false,
+                    error: `金鑰連續錯誤達 ${penalty.failCount} 次，此 IP 已被封鎖 30 分鐘`,
+                    waitSec: penalty.waitSec,
+                    isIpBanned: true
+                });
+            }
+            if (penalty.waitSec > 0) {
+                return res.status(429).json({
+                    ok: false,
+                    error: `金鑰輸入錯誤（累計 ${penalty.failCount} 次），請等待 ${penalty.waitSec} 秒後再試`,
+                    waitSec: penalty.waitSec,
+                    isIpBanned: false
+                });
+            }
+            const remainBeforeCooldown = Math.max(0, 3 - penalty.failCount);
+            const hint = remainBeforeCooldown > 0 ? `（再錯 ${remainBeforeCooldown} 次將進入冷卻等待）` : '';
+            return res.status(result.code).json({
+                ok: false,
+                error: `${result.error}${hint}`,
+                waitSec: 0
+            });
+        }
+
+        return res.status(result.code).json({ ok: false, error: result.error, waitSec: 0 });
     }
+
+    // 驗證成功，清除該 IP 的錯誤紀錄
+    clearAuthFailure(clientIp);
+
     const d = result.doc;
     res.json({
         ok: true,
@@ -417,6 +530,11 @@ app.post('/api/auth/verify', async (req, res) => {
         expiresAt: d.expiresAt || null,
         note: d.note || ''
     });
+});
+
+// 切換集數／點擊新影片時的即時輕量裝置綁定校驗（僅比對 deviceId，極省資源）
+app.get('/api/auth/check-session', requireUserAuth, (req, res) => {
+    res.json({ ok: true });
 });
 
 // ==========================================
@@ -483,7 +601,6 @@ app.post('/api/admin/keys/toggle', requireAdmin, async (req, res) => {
     const { key, isActive } = req.body || {};
     if (!key) return res.status(400).json({ error: '缺少金鑰' });
     await dbStore.updateKey(key, { isActive: !!isActive });
-    invalidateKeyCache(key);
     res.json({ ok: true });
 });
 
@@ -493,13 +610,11 @@ app.post('/api/admin/keys/reset-device', requireAdmin, async (req, res) => {
     const doc = await dbStore.findKey(key);
     if (!doc) return res.status(404).json({ error: '找不到此金鑰' });
 
-    // 只清除綁定裝置與裝置資訊，保留原本的到期時間（expiresAt）與首次啟用時間（activatedAt）
     await dbStore.updateKey(key, {
         deviceId: null,
         deviceInfo: '',
         resetCount: (doc.resetCount || 0) + 1
     });
-    invalidateKeyCache(key);
     res.json({ ok: true });
 });
 
@@ -521,18 +636,15 @@ app.post('/api/admin/keys/update', requireAdmin, async (req, res) => {
         }
     }
     await dbStore.updateKey(key, updates);
-    invalidateKeyCache(key);
     res.json({ ok: true });
 });
 
 app.delete('/api/admin/keys/:key', requireAdmin, async (req, res) => {
     const key = req.params.key;
     await dbStore.deleteKey(key);
-    invalidateKeyCache(key);
     res.json({ ok: true });
 });
 
-// 後台隱藏訊號源檢視與更新
 app.get('/api/admin/sources', requireAdmin, (req, res) => {
     res.json({
         ok: true,
@@ -562,10 +674,8 @@ app.post('/api/admin/sources', requireAdmin, async (req, res) => {
 });
 
 // ==========================================
-// 影視核心 API（全部受金鑰驗證保護，且完全隱藏真實訊號源網址）
+// 影視核心 API
 // ==========================================
-
-// 取得隱藏訊號源清單（只回傳 ID 與名稱，不回傳任何 URL）
 app.get('/api/sources', requireUserAuth, (req, res) => {
     res.json({
         directSites: Array.from(hiddenDirectSites.values()).map(s => ({
@@ -580,7 +690,6 @@ app.get('/api/sources', requireUserAuth, (req, res) => {
     });
 });
 
-// 遠端線路解析（由後端用 lineId 查真實網址，解析後的站點也轉成不透明 ID 回傳）
 app.get('/api/fetch-config', requireUserAuth, async (req, res) => {
     const { lineId } = req.query;
     const lineObj = hiddenRemoteLines.get(lineId);
@@ -609,7 +718,6 @@ app.get('/api/fetch-config', requireUserAuth, async (req, res) => {
             if (seenApis.has(normApi)) return;
             seenApis.add(normApi);
 
-            // 檢查是否已存在於直鏈表，若無則註冊到動態站點快取
             let existingDirect = Array.from(hiddenDirectSites.values()).find(d => d.api.replace(/\/$/, '') === normApi);
             let siteId = existingDirect ? existingDirect.id : hashId('r_', normApi);
             if (!existingDirect) {
@@ -633,7 +741,6 @@ app.get('/api/fetch-config', requireUserAuth, async (req, res) => {
     }
 });
 
-// 標準 CMS 影視資料代理（前端只傳 siteId，絕不傳真實 API 網址）
 app.get('/api/cms/list', requireUserAuth, async (req, res) => {
     const { siteId, pg, t, wd, ac } = req.query;
     const site = resolveSiteById(siteId);
@@ -658,7 +765,6 @@ app.get('/api/cms/list', requireUserAuth, async (req, res) => {
     }
 });
 
-// 節省流量核心：只代理文字清單（m3u8），真實切片（ts）直接回傳原始網址走使用者手機流量直連
 app.get('/api/proxy-m3u8', requireUserAuth, async (req, res) => {
     const targetUrl = req.query.url;
     const keyStr = req.headers['x-access-key'] || req.query.key || '';
@@ -685,7 +791,6 @@ app.get('/api/proxy-m3u8', requireUserAuth, async (req, res) => {
 
             const absoluteUrl = new URL(trimmed, targetUrl).href;
 
-            // 只有子清單走代理（並自動帶上驗證參數），真正佔用流量的影片切片維持絕對網址由使用者直連
             if (trimmed.endsWith('.m3u8') || trimmed.includes('.m3u8?')) {
                 return `/api/proxy-m3u8?url=${encodeURIComponent(absoluteUrl)}&key=${encodeURIComponent(keyStr)}&did=${encodeURIComponent(deviceId)}`;
             }
@@ -698,7 +803,6 @@ app.get('/api/proxy-m3u8', requireUserAuth, async (req, res) => {
     }
 });
 
-// 啟動伺服器
 (async () => {
     await initDatabase();
     await loadInitialHiddenSources();

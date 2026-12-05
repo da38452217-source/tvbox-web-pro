@@ -1,0 +1,16 @@
+{
+  "name": "tvbox-web",
+  "version": "2.0.0",
+  "description": "Web TVBox Player with Auth, Admin Panel & Hidden Sources",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "axios": "^1.21.1",
+    "cors": "^2.8.6",
+    "crypto-js": "^4.2.0",
+    "express": "^5.3.0",
+    "mongodb": "^6.12.0"
+  }
+}

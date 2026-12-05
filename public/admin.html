@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Web TVBox 最高權限管理後台</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            padding: 20px;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #0d1117;
+            color: #e6edf3;
+        }
+        .container { max-width: 1200px; margin: 0 auto; }
+        .card {
+            background: #161b22;
+            border: 1px solid #30363d;
+            border-radius: 10px;
+            padding: 20px;
+            margin-bottom: 20px;
+        }
+        h1, h2, h3 { margin-top: 0; }
+        input, select, textarea, button {
+            padding: 9px 12px;
+            border-radius: 6px;
+            border: 1px solid #30363d;
+            background: #0d1117;
+            color: #e6edf3;
+            font-size: 14px;
+            outline: none;
+        }
+        button {
+            cursor: pointer;
+            background: #21262d;
+            font-weight: 600;
+            transition: all 0.15s;
+        }
+        button:hover { background: #30363d; }
+        .btn-primary { background: #238636; border-color: #2ea043; color: #fff; }
+        .btn-primary:hover { background: #2ea043; }
+        .btn-blue { background: #1f6feb; border-color: #388bfd; color: #fff; }
+        .btn-blue:hover { background: #388bfd; }
+        .btn-warn { background: #9e6a03; border-color: #d29922; color: #fff; }
+        .btn-warn:hover { background: #bb8009; }
+        .btn-danger { background: #da3633; border-color: #f85149; color: #fff; }
+        .btn-danger:hover { background: #f85149; }
+        .btn-sm { padding: 5px 9px; font-size: 12px; }
+
+        .login-wrap {
+            max-width: 380px;
+            margin: 80px auto;
+        }
+        .login-wrap input { width: 100%; margin-bottom: 12px; }
+        .login-wrap button { width: 100%; }
+
+        .top-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+            margin-bottom: 18px;
+        }
+        .db-badge {
+            font-size: 12px;
+            padding: 4px 10px;
+            border-radius: 20px;
+            font-weight: bold;
+        }
+        .db-badge.mongo { background: #12261e; color: #3fb950; border: 1px solid #238636; }
+        .db-badge.local { background: #2d2108; color: #d29922; border: 1px solid #9e6a03; }
+
+        .tabs {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+            border-bottom: 1px solid #30363d;
+            padding-bottom: 10px;
+        }
+        .tab-btn {
+            background: transparent;
+            border: 1px solid transparent;
+            color: #8b949e;
+            padding: 8px 16px;
+        }
+        .tab-btn.active {
+            background: #1f6feb;
+            color: #fff;
+        }
+
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 12px;
+            margin-bottom: 20px;
+        }
+        .stat-box {
+            background: #0d1117;
+            border: 1px solid #30363d;
+            border-radius: 8px;
+            padding: 14px;
+            text-align: center;
+        }
+        .stat-num { font-size: 26px; font-weight: bold; color: #58a6ff; }
+        .stat-label { font-size: 12px; color: #8b949e; margin-top: 4px; }
+
+        .gen-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            align-items: center;
+            margin-bottom: 12px;
+        }
+        .gen-output {
+            width: 100%;
+            min-height: 110px;
+            font-family: monospace;
+            font-size: 13px;
+            margin-top: 10px;
+            display: none;
+        }
+
+        .filter-bar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+            margin-bottom: 14px;
+        }
+        .table-wrap { overflow-x: auto; }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 13px;
+        }
+        th, td {
+            padding: 10px 8px;
+            border-bottom: 1px solid #21262d;
+            text-align: left;
+            vertical-align: middle;
+        }
+        th { color: #8b949e; font-weight: 600; white-space: nowrap; }
+        .key-code {
+            font-family: monospace;
+            font-size: 13px;
+            font-weight: bold;
+            color: #79c0ff;
+            cursor: pointer;
+        }
+        .badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 12px;
+            font-size: 11px;
+            font-weight: bold;
+            white-space: nowrap;
+        }
+        .badge-green { background: #12261e; color: #3fb950; border: 1px solid #238636; }
+        .badge-blue { background: #121d2f; color: #58a6ff; border: 1px solid #1f6feb; }
+        .badge-gray { background: #21262d; color: #8b949e; border: 1px solid #30363d; }
+        .badge-red { background: #2d1215; color: #f85149; border: 1px solid #da3633; }
+        .badge-gold { background: #2d2108; color: #e3b341; border: 1px solid #9e6a03; }
+
+        .actions-cell { display: flex; gap: 5px; flex-wrap: wrap; }
+        .source-chip-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+        .source-chip {
+            background: #0d1117;
+            border: 1px solid #30363d;
+            padding: 6px 10px;
+            border-radius: 6px;
+            font-size: 12px;
+            color: #79c0ff;
+        }
+        .toast {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            background: #238636;
+            color: #fff;
+            padding: 10px 18px;
+            border-radius: 8px;
+            font-weight: bold;
+            display: none;
+            z-index: 9999;
+            box-shadow: 0 4px 16px rgba(0,0,0,0.5);
+        }
+    </style>
+</head>
+<body>
+<div class="toast" id="toast"></div>
+
+<div class="container">
+    <!-- 登入畫面 -->
+    <div id="login-view" class="card login-wrap">
+        <h2 style="text-align:center;">🔐 最高權限後台登入</h2>
+        <p style="font-size:12px; color:#8b949e; text-align:center;">請輸入 Render 環境變數設定的最高管理者帳密</p>
+        <input type="text" id="admin-user" placeholder="管理者帳號" autocomplete="username">
+        <input type="password" id="admin-pass" placeholder="管理者密碼" autocomplete="current-password" onkeydown="if(event.key==='Enter') doAdminLogin()">
+        <button class="btn-primary" onclick="doAdminLogin()">登入後台</button>
+        <div id="login-err" style="color:#f85149; font-size:13px; margin-top:10px; text-align:center;"></div>
+    </div>
+
+    <!-- 主控台畫面 -->
+    <div id="dashboard-view" style="display:none;">
+        <div class="top-bar">
+            <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                <h2 style="margin:0;">👑 Web TVBox 最高權限後台</h2>
+                <span id="db-status-badge" class="db-badge local">檢查資料庫中...</span>
+            </div>
+            <div style="display:flex; gap:8px;">
+                <button onclick="window.open('/', '_blank')">📺 前往影視前台</button>
+                <button class="btn-danger" onclick="adminLogout()">登出</button>
+            </div>
+        </div>
+
+        <div class="tabs">
+            <button class="tab-btn active" id="tab-keys" onclick="switchTab('keys')">🔑 金鑰與裝置管理</button>
+            <button class="tab-btn" id="tab-sources" onclick="switchTab('sources')">📡 隱藏訊號源管理</button>
+        </div>
+
+        <!-- 分頁 1：金鑰管理 -->
+        <div id="panel-keys">
+            <div class="stats-grid">
+                <div class="stat-box"><div class="stat-num" id="st-total">0</div><div class="stat-label">總金鑰數</div></div>
+                <div class="stat-box"><div class="stat-num" style="color:#3fb950;" id="st-bound">0</div><div class="stat-label">已綁定使用中</div></div>
+                <div class="stat-box"><div class="stat-num" style="color:#e3b341;" id="st-unused">0</div><div class="stat-label">全新未使用</div></div>
+                <div class="stat-box"><div class="stat-num" style="color:#f85149;" id="st-disabled">0</div><div class="stat-label">已停用 / 過期</div></div>
+            </div>
+
+            <div class="card">
+                <h3>✨ 批次產生授權金鑰</h3>
+                <div class="gen-row">
+                    <button class="btn-primary" onclick="quickGenerate(20, 'permanent', 0, '首批永久')">⚡ 一鍵產生 20 組永久金鑰</button>
+                    <button class="btn-blue" onclick="quickGenerate(30, 'timed', 365, '首批一年期')">⚡ 一鍵產生 30 組一年金鑰</button>
+                </div>
+                <div class="gen-row" style="margin-top:12px; padding-top:12px; border-top:1px solid #30363d;">
+                    <label>數量：</label>
+                    <input type="number" id="gen-count" value="5" min="1" max="200" style="width:80px;">
+                    <label>類型：</label>
+                    <select id="gen-type" onchange="toggleGenDays()">
+                        <option value="timed">限時金鑰（首次啟用起算）</option>
+                        <option value="permanent">永久金鑰</option>
+                    </select>
+                    <span id="gen-days-wrap">
+                        <label>天數：</label>
+                        <input type="number" id="gen-days" value="365" min="1" style="width:90px;">
+                    </span>
+                    <input type="text" id="gen-prefix" placeholder="前綴(如 VIP)" style="width:110px;">
+                    <input type="text" id="gen-note" placeholder="備註（例如：給朋友/批次A）" style="flex:1; min-width:160px;">
+                    <button class="btn-primary" onclick="customGenerate()">產生金鑰</button>
+                </div>
+                <div id="gen-result-wrap" style="display:none; margin-top:10px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                        <span style="font-size:13px; color:#3fb950; font-weight:bold;">✅ 剛產生的金鑰（可直接複製發放）：</span>
+                        <button class="btn-sm btn-blue" onclick="copyGeneratedKeys()">📋 複製全部新金鑰</button>
+                    </div>
+                    <textarea id="gen-output" class="gen-output" readonly style="display:block;"></textarea>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="filter-bar">
+                    <h3 style="margin:0; margin-right:auto;">📋 金鑰清單</h3>
+                    <input type="text" id="key-search" placeholder="搜尋金鑰 / 備註 / 裝置..." oninput="renderKeysTable()" style="width:220px;">
+                    <select id="key-filter" onchange="renderKeysTable()">
+                        <option value="all">顯示全部</option>
+                        <option value="active_bound">使用中（已綁定）</option>
+                        <option value="unused">全新未使用</option>
+                        <option value="disabled">已停用</option>
+                        <option value="expired">已過期</option>
+                    </select>
+                    <button onclick="loadKeys()">🔄 重新整理</button>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>金鑰 (點擊複製)</th>
+                                <th>期限類型</th>
+                                <th>狀態</th>
+                                <th>到期時間</th>
+                                <th>綁定裝置 / 最後上線</th>
+                                <th>Reset次數</th>
+                                <th>備註</th>
+                                <th>操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="keys-tbody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- 分頁 2：隱藏訊號源管理 -->
+        <div id="panel-sources" style="display:none;">
+            <div class="card">
+                <h3>📡 隱藏訊號源管理（不進 GitHub，前端 F12 看不到網址）</h3>
+                <p style="font-size:13px; color:#8b949e; line-height:1.6;">
+                    直接上傳您的 <code>20260218.txt</code> 設定檔或貼上 JSON 內容並儲存，即刻存入雲端資料庫並生效，無需重啟 Render。<br>
+                    一般使用者開啟網頁時會自動取得加密隱藏後的站點列表，完全無需上傳檔案，也無法透過開發者工具竊取真實來源網址。
+                </p>
+                <div class="gen-row">
+                    <input type="file" id="src-file-input" accept=".txt,.json" style="display:none;" onchange="handleSourceFileRead(event)">
+                    <button class="btn-blue" onclick="document.getElementById('src-file-input').click()">📁 選擇 .txt / .json 設定檔</button>
+                    <button class="btn-primary" onclick="saveHiddenSources()">💾 儲存並立即套用</button>
+                </div>
+                <textarea id="sources-textarea" style="width:100%; height:280px; font-family:monospace; font-size:13px;" placeholder="請上傳 20260218.txt 或在此貼上 JSON 設定檔內容..."></textarea>
+
+                <div style="margin-top:16px;">
+                    <strong>目前已生效的隱藏直鏈站點：</strong>
+                    <div id="parsed-direct-list" class="source-chip-list"></div>
+                </div>
+                <div style="margin-top:14px;">
+                    <strong>目前已生效的隱藏遠端線路：</strong>
+                    <div id="parsed-lines-list" class="source-chip-list"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    let adminToken = sessionStorage.getItem('tvbox_admin_token') || '';
+    let allKeysData = [];
+
+    function showToast(msg, isError = false) {
+        const el = document.getElementById('toast');
+        el.textContent = msg;
+        el.style.background = isError ? '#da3633' : '#238636';
+        el.style.display = 'block';
+        setTimeout(() => { el.style.display = 'none'; }, 2800);
+    }
+
+    async function adminFetch(url, options = {}) {
+        const headers = { ...(options.headers || {}), 'Authorization': `Bearer ${adminToken}` };
+        if (options.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+        const res = await fetch(url, { ...options, headers });
+        if (res.status === 401) {
+            adminLogout();
+            throw new Error('登入已逾期，請重新登入');
+        }
+        return await res.json();
+    }
+
+    async function doAdminLogin() {
+        const username = document.getElementById('admin-user').value.trim();
+        const password = document.getElementById('admin-pass').value;
+        const errEl = document.getElementById('login-err');
+        errEl.textContent = '';
+
+        try {
+            const res = await fetch('/api/admin/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, password })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.ok) {
+                errEl.textContent = data.error || '登入失敗';
+                return;
+            }
+            adminToken = data.token;
+            sessionStorage.setItem('tvbox_admin_token', adminToken);
+            enterDashboard();
+        } catch (e) {
+            errEl.textContent = '連線伺服器失敗';
+        }
+    }
+
+    function adminLogout() {
+        adminToken = '';
+        sessionStorage.removeItem('tvbox_admin_token');
+        document.getElementById('dashboard-view').style.display = 'none';
+        document.getElementById('login-view').style.display = 'block';
+    }
+
+    function enterDashboard() {
+        document.getElementById('login-view').style.display = 'none';
+        document.getElementById('dashboard-view').style.display = 'block';
+        loadKeys();
+        loadHiddenSources();
+    }
+
+    function switchTab(tab) {
+        document.getElementById('tab-keys').classList.toggle('active', tab === 'keys');
+        document.getElementById('tab-sources').classList.toggle('active', tab === 'sources');
+        document.getElementById('panel-keys').style.display = tab === 'keys' ? 'block' : 'none';
+        document.getElementById('panel-sources').style.display = tab === 'sources' ? 'block' : 'none';
+    }
+
+    function toggleGenDays() {
+        const t = document.getElementById('gen-type').value;
+        document.getElementById('gen-days-wrap').style.display = t === 'permanent' ? 'none' : 'inline-block';
+    }
+
+    function fmtDate(ts) {
+        if (!ts) return '-';
+        const d = new Date(ts);
+        return `${d.getFullYear()}/${String(d.getMonth()+1).padStart(2,'0')}/${String(d.getDate()).padStart(2,'0')} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+    }
+
+    async function loadKeys() {
+        try {
+            const data = await adminFetch('/api/admin/keys');
+            allKeysData = data.keys || [];
+            const badge = document.getElementById('db-status-badge');
+            if (data.usingMongo) {
+                badge.className = 'db-badge mongo';
+                badge.textContent = '🟢 雲端 MongoDB 永久儲存中';
+            } else {
+                badge.className = 'db-badge local';
+                badge.textContent = '⚠️ 本機測試模式（部署 Render 請設 MONGODB_URI）';
+            }
+            updateStats();
+            renderKeysTable();
+        } catch (e) {
+            showToast(e.message, true);
+        }
+    }
+
+    function updateStats() {
+        const now = Date.now();
+        let bound = 0, unused = 0, disabled = 0;
+        allKeysData.forEach(k => {
+            const expired = k.expiresAt && now > k.expiresAt;
+            if (!k.isActive || expired) disabled++;
+            else if (k.deviceId) bound++;
+            else unused++;
+        });
+        document.getElementById('st-total').textContent = allKeysData.length;
+        document.getElementById('st-bound').textContent = bound;
+        document.getElementById('st-unused').textContent = unused;
+        document.getElementById('st-disabled').textContent = disabled;
+    }
+
+    function renderKeysTable() {
+        const tbody = document.getElementById('keys-tbody');
+        const q = (document.getElementById('key-search').value || '').trim().toLowerCase();
+        const filter = document.getElementById('key-filter').value;
+        const now = Date.now();
+
+        const filtered = allKeysData.filter(k => {
+            const expired = !!(k.expiresAt && now > k.expiresAt);
+            if (filter === 'active_bound' && !(k.isActive && !expired && k.deviceId)) return false;
+            if (filter === 'unused' && !(k.isActive && !expired && !k.deviceId)) return false;
+            if (filter === 'disabled' && k.isActive) return false;
+            if (filter === 'expired' && !expired) return false;
+            if (q) {
+                const hay = `${k.key} ${k.note || ''} ${k.deviceInfo || ''}`.toLowerCase();
+                if (!hay.includes(q)) return false;
+            }
+            return true;
+        });
+
+        tbody.innerHTML = '';
+        if (filtered.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; color:#8b949e; padding:24px;">目前無符合條件的金鑰</td></tr>';
+            return;
+        }
+
+        filtered.forEach(k => {
+            const expired = !!(k.expiresAt && now > k.expiresAt);
+            const typeBadge = k.type === 'permanent'
+                ? '<span class="badge badge-gold">永久</span>'
+                : `<span class="badge badge-blue">${k.durationDays || 365} 天</span>`;
+
+            let statusBadge = '';
+            if (!k.isActive) statusBadge = '<span class="badge badge-red">已停用</span>';
+            else if (expired) statusBadge = '<span class="badge badge-red">已過期</span>';
+            else if (k.deviceId) statusBadge = '<span class="badge badge-green">已綁定使用中</span>';
+            else statusBadge = '<span class="badge badge-gray">未使用</span>';
+
+            const expText = k.type === 'permanent'
+                ? '永不過期'
+                : (k.expiresAt ? fmtDate(k.expiresAt) : '首次啟用後起算');
+
+            const devText = k.deviceId
+                ? `<div>${k.deviceInfo || '已綁定'}</div><div style="font-size:11px; color:#8b949e;">上線: ${fmtDate(k.lastUsedAt)}</div>`
+                : '<span style="color:#6e7681;">尚未綁定</span>';
+
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td><span class="key-code" title="點擊複製" onclick="copyText('${k.key}')">${k.key}</span></td>
+                <td>${typeBadge}</td>
+                <td>${statusBadge}</td>
+                <td style="white-space:nowrap;">${expText}</td>
+                <td>${devText}</td>
+                <td style="text-align:center;">${k.resetCount || 0}</td>
+                <td>${(k.note || '-').replace(/</g, '&lt;')}</td>
+                <td class="actions-cell">
+                    <button class="btn-sm ${k.isActive ? 'btn-warn' : 'btn-primary'}" onclick="toggleKey('${k.key}', ${!k.isActive})">${k.isActive ? '停用' : '恢復'}</button>
+                    <button class="btn-sm btn-blue" onclick="resetDevice('${k.key}')" ${k.deviceId ? '' : 'disabled style="opacity:0.4;"'}>Reset解綁</button>
+                    <button class="btn-sm" onclick="editKey('${k.key}', '${(k.note || '').replace(/'/g, "\\'")}', '${k.type}')">編輯</button>
+                    <button class="btn-sm btn-danger" onclick="deleteKey('${k.key}')">刪除</button>
+                </td>
+            `;
+            tbody.appendChild(tr);
+        });
+    }
+
+    function copyText(text) {
+        navigator.clipboard.writeText(text).then(() => showToast(`已複製：${text}`)).catch(() => {});
+    }
+
+    async function doGenerate(count, type, durationDays, prefix, note) {
+        try {
+            const data = await adminFetch('/api/admin/keys/generate', {
+                method: 'POST',
+                body: JSON.stringify({ count, type, durationDays, prefix, note })
+            });
+            const lines = (data.generated || []).map(k => k.key).join('\n');
+            document.getElementById('gen-output').value = lines;
+            document.getElementById('gen-result-wrap').style.display = 'block';
+            showToast(`成功產生 ${data.generated.length} 組金鑰！`);
+            loadKeys();
+        } catch (e) {
+            showToast(e.message, true);
+        }
+    }
+
+    function quickGenerate(count, type, days, note) {
+        if (!confirm(`確定要立即產生 ${count} 組【${type === 'permanent' ? '永久' : days + '天'}】金鑰嗎？`)) return;
+        doGenerate(count, type, days, type === 'permanent' ? 'VIP' : 'YR1', note);
+    }
+
+    function customGenerate() {
+        const count = parseInt(document.getElementById('gen-count').value, 10) || 1;
+        const type = document.getElementById('gen-type').value;
+        const days = parseInt(document.getElementById('gen-days').value, 10) || 365;
+        const prefix = document.getElementById('gen-prefix').value.trim();
+        const note = document.getElementById('gen-note').value.trim();
+        doGenerate(count, type, days, prefix, note);
+    }
+
+    function copyGeneratedKeys() {
+        const val = document.getElementById('gen-output').value;
+        navigator.clipboard.writeText(val).then(() => showToast('已複製全部新金鑰！'));
+    }
+
+    async function toggleKey(key, nextState) {
+        await adminFetch('/api/admin/keys/toggle', {
+            method: 'POST',
+            body: JSON.stringify({ key, isActive: nextState })
+        });
+        showToast(nextState ? `已恢復金鑰 ${key}` : `已停用金鑰 ${key}，對方將立即無法使用`);
+        loadKeys();
+    }
+
+    async function resetDevice(key) {
+        if (!confirm(`確定要解除金鑰 ${key} 的裝置綁定嗎？\n（原手機將立刻失效，且保留原本的到期時間不重算）`)) return;
+        await adminFetch('/api/admin/keys/reset-device', {
+            method: 'POST',
+            body: JSON.stringify({ key })
+        });
+        showToast(`已 Reset 解綁 ${key}，現在可於新裝置啟用`);
+        loadKeys();
+    }
+
+    async function editKey(key, oldNote, type) {
+        const note = prompt(`修改金鑰 ${key} 的備註：`, oldNote);
+        if (note === null) return;
+        let extendDays = 0;
+        if (type === 'timed') {
+            const extStr = prompt('要延長（或減少）幾天？不變請直接按確定 (0)：', '0');
+            if (extStr !== null) extendDays = parseInt(extStr, 10) || 0;
+        }
+        await adminFetch('/api/admin/keys/update', {
+            method: 'POST',
+            body: JSON.stringify({ key, note, extendDays })
+        });
+        showToast(`已更新金鑰 ${key}`);
+        loadKeys();
+    }
+
+    async function deleteKey(key) {
+        if (!confirm(`確定要永久刪除金鑰 ${key} 嗎？此操作無法復原。`)) return;
+        await adminFetch(`/api/admin/keys/${encodeURIComponent(key)}`, { method: 'DELETE' });
+        showToast(`已刪除金鑰 ${key}`);
+        loadKeys();
+    }
+
+    // 隱藏訊號源管理
+    async function loadHiddenSources() {
+        try {
+            const data = await adminFetch('/api/admin/sources');
+            document.getElementById('sources-textarea').value = data.rawContent || '';
+            renderParsedSources(data.directSites || [], data.lines || []);
+        } catch (e) {}
+    }
+
+    function renderParsedSources(directSites, lines) {
+        const dEl = document.getElementById('parsed-direct-list');
+        const lEl = document.getElementById('parsed-lines-list');
+        dEl.innerHTML = directSites.length
+            ? directSites.map(s => `<span class="source-chip">🟢 ${s.name}</span>`).join('')
+            : '<span style="color:#8b949e; font-size:12px;">尚無直鏈站點</span>';
+        lEl.innerHTML = lines.length
+            ? lines.map(l => `<span class="source-chip">🌐 ${l.name}</span>`).join('')
+            : '<span style="color:#8b949e; font-size:12px;">尚無遠端線路</span>';
+    }
+
+    function handleSourceFileRead(event) {
+        const file = event.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            document.getElementById('sources-textarea').value = e.target.result;
+            showToast('已讀取檔案內容，請點擊「💾 儲存並立即套用」');
+        };
+        reader.readAsText(file);
+    }
+
+    async function saveHiddenSources() {
+        const rawContent = document.getElementById('sources-textarea').value.trim();
+        if (!rawContent) return showToast('請先上傳或貼上訊號源內容', true);
+        try {
+            const data = await adminFetch('/api/admin/sources', {
+                method: 'POST',
+                body: JSON.stringify({ rawContent })
+            });
+            if (!data.ok) return showToast(data.error || '儲存失敗', true);
+            renderParsedSources(data.directSites || [], data.lines || []);
+            showToast(`儲存成功！已載入 ${data.directCount} 個隱藏直鏈與 ${data.lineCount} 條遠端線路`);
+        } catch (e) {
+            showToast(e.message, true);
+        }
+    }
+
+    if (adminToken) enterDashboard();
+</script>
+</body>
+</html>

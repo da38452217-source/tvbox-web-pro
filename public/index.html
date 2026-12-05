@@ -1,0 +1,4681 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="theme-color" content="#0f0f0f">
+    <title>Web TVBox 影視中心</title>
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+    <script src="https://cdn.jsdelivr.net/npm/opencc-js@1.0.5/dist/umd/full.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+    <style>
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        html, body {
+            overscroll-behavior: none;
+            background: #0f0f0f;
+            margin: 0;
+            padding: 0;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #0f0f0f;
+            color: #f1f1f1;
+            padding: calc(16px + env(safe-area-inset-top)) 20px calc(20px + env(safe-area-inset-bottom)) 20px;
+            transition: max-width 0.25s ease, padding 0.25s ease;
+        }
+
+        /* 頂部狀態列固定安全區遮罩（防止網頁捲動時文字與 iPhone 時間/劉海重疊） */
+        .ios-status-bar-guard {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: env(safe-area-inset-top);
+            background: #0f0f0f;
+            z-index: 9000;
+            pointer-events: none;
+        }
+        body.mobile-mode .ios-status-bar-guard {
+            display: block;
+        }
+        body.lock-scroll .ios-status-bar-guard {
+            display: none !important;
+        }
+
+        /* 全螢幕時徹底鎖死背景頁面，避免拖動或露白 */
+        body.lock-scroll {
+            overflow: hidden !important;
+            background: #000 !important;
+            padding: 0 !important;
+        }
+        body.lock-scroll > *:not(.main-layout) {
+            display: none !important;
+        }
+        body.lock-scroll .main-layout {
+            margin: 0 !important;
+            padding: 0 !important;
+            display: block !important;
+        }
+        body.lock-scroll .episodes-box,
+        body.lock-scroll .player-bottom-bar {
+            display: none !important;
+        }
+
+        /* 手機版樣式（加入頂部劉海與狀態列安全間距，避免按鈕與時間/訊號重疊） */
+        body.mobile-mode {
+            padding: max(48px, calc(14px + env(safe-area-inset-top))) max(10px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+            max-width: 480px;
+            margin: 0 auto;
+            border-left: 1px solid #222;
+            border-right: 1px solid #222;
+            min-height: 100vh;
+        }
+        @media (max-width: 899px) {
+            body.mobile-mode {
+                max-width: 100%;
+                border: none;
+            }
+        }
+        /* 手機橫放非全螢幕時減少頂部留白，保留安全區 */
+        @media screen and (orientation: landscape) {
+            body.mobile-mode {
+                padding-top: max(12px, env(safe-area-inset-top));
+            }
+        }
+
+        
+        /* 授權金鑰登入鎖定遮罩 */
+        .auth-gate {
+            position: fixed;
+            inset: 0;
+            background: rgba(10, 10, 14, 0.97);
+            z-index: 100000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            backdrop-filter: blur(10px);
+        }
+        .auth-gate.hidden { display: none !important; }
+        .auth-card {
+            width: 100%;
+            max-width: 400px;
+            background: #18181c;
+            border: 1px solid #333;
+            border-radius: 14px;
+            padding: 26px 22px;
+            box-shadow: 0 12px 40px rgba(0,0,0,0.75);
+            text-align: center;
+        }
+        .auth-card h2 { margin: 0 0 8px; font-size: 20px; color: #fff; }
+        .auth-card p { margin: 0 0 16px; font-size: 13px; color: #aaa; line-height: 1.5; }
+        .auth-input {
+            width: 100%;
+            padding: 12px 14px;
+            font-size: 15px;
+            font-family: monospace;
+            text-align: center;
+            letter-spacing: 1px;
+            background: #0f0f12;
+            border: 1px solid #444;
+            border-radius: 8px;
+            color: #fff;
+            margin-bottom: 12px;
+            text-transform: uppercase;
+        }
+        .auth-submit-btn {
+            width: 100%;
+            padding: 12px;
+            font-size: 15px;
+            font-weight: bold;
+            background: #e50914;
+            border: none;
+            border-radius: 8px;
+            color: #fff;
+            cursor: pointer;
+        }
+        .auth-submit-btn:hover { background: #ff1e27; }
+        .auth-err-msg {
+            color: #ff6b6b;
+            font-size: 13px;
+            margin-top: 10px;
+            min-height: 18px;
+        }
+        .auth-notice-box {
+            margin-top: 14px;
+            background: rgba(255, 193, 7, 0.1);
+            border: 1px solid rgba(255, 193, 7, 0.35);
+            color: #ffd54f;
+            font-size: 12px;
+            line-height: 1.55;
+            padding: 10px 12px;
+            border-radius: 8px;
+            text-align: left;
+        }
+        .auth-pill {
+            font-size: 12px;
+            color: #00ff88;
+            background: #14281d;
+            border: 1px solid #235534;
+            padding: 6px 10px;
+            border-radius: 6px;
+            white-space: nowrap;
+            font-weight: bold;
+        }
+        .btn-logout-key {
+            background: #2b181a;
+            border-color: #6b262a;
+            color: #ff8a8a;
+            font-size: 12px;
+            white-space: nowrap;
+        }
+        .btn-logout-key:hover { background: #3f1f22; color: #fff; }
+
+        /* 直式全螢幕按鈕（AI短劇專用） */
+        #vfs-btn {
+            background: rgba(139, 92, 246, 0.18);
+            border: 1px solid rgba(167, 139, 250, 0.45);
+            border-radius: 5px;
+            padding: 4px 8px;
+            font-weight: bold;
+            color: #ddd6fe;
+            flex-shrink: 0;
+        }
+        #vfs-btn:hover { background: rgba(139, 92, 246, 0.38); color: #fff; }
+        #vfs-btn.is-vertical-hint {
+            background: rgba(139, 92, 246, 0.45);
+            border-color: #c4b5fd;
+            color: #fff;
+            box-shadow: 0 0 10px rgba(139, 92, 246, 0.7);
+        }
+        /* 直式全螢幕容器樣式（不旋轉、黑底 9:16 滿高置中） */
+        .player-box.vertical-fullscreen {
+            background: #000 !important;
+        }
+        .player-box.vertical-fullscreen video {
+            width: 100% !important;
+            height: 100% !important;
+            max-height: none !important;
+            aspect-ratio: auto !important;
+            object-fit: contain !important;
+            margin: 0 auto !important;
+        }
+        .active-source-badge {
+            font-size: 12px;
+            color: #7dd3fc;
+            background: #122130;
+            border: 1px solid #1e4266;
+            padding: 3px 9px;
+            border-radius: 14px;
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+
+        /* 頂部操作列 */
+        .header {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            margin-bottom: 15px;
+            flex-wrap: wrap;
+            background: #181818;
+            padding: 10px 16px;
+            border-radius: 8px;
+        }
+        body.mobile-mode .header { gap: 8px; padding: 10px 12px; margin-bottom: 12px; }
+
+        select, input, button {
+            padding: 8px 12px;
+            border-radius: 6px;
+            border: 1px solid #333;
+            background: #222;
+            color: #fff;
+            font-size: 14px;
+            outline: none;
+        }
+        body.mobile-mode select,
+        body.mobile-mode input,
+        body.mobile-mode button { padding: 8px 10px; }
+
+        button {
+            cursor: pointer;
+            background: #2a2a2a;
+            border: 1px solid #444;
+            font-weight: 500;
+            transition: background 0.2s;
+            touch-action: manipulation;
+        }
+        button:hover { background: #383838; }
+        button:active { background: #444; }
+
+        .btn-upload { background: #005533; border-color: #008855; color: #fff; font-weight: bold; white-space: nowrap; }
+        .btn-upload:hover { background: #007744; }
+
+        .btn-mode-switch {
+            background: #1a2d42;
+            border-color: #2c5282;
+            color: #63b3ed;
+            font-weight: bold;
+            white-space: nowrap;
+        }
+        .btn-mode-switch:hover { background: #233c57; }
+        body.mobile-mode .btn-mode-switch {
+            background: #2d1f3d;
+            border-color: #6b46c1;
+            color: #d6bcfa;
+        }
+
+        .header-row-selects { display: flex; gap: 8px; align-items: center; flex: 0 1 auto; }
+        body.mobile-mode .header-row-selects { width: 100%; gap: 6px; }
+        body.mobile-mode .header-row-selects select { flex: 1; min-width: 90px; }
+
+        .search-box { display: flex; gap: 6px; margin-left: auto; align-items: center; }
+        .search-input-wrap {
+            position: relative;
+            display: flex;
+            align-items: center;
+            width: 210px;
+        }
+        .search-input-wrap input {
+            width: 100%;
+            background: #121212;
+            border: 1px solid #3a3a3a;
+            padding-right: 30px;
+        }
+        .btn-clear-search {
+            position: absolute;
+            right: 6px;
+            background: rgba(255, 255, 255, 0.14);
+            border: none;
+            color: #ccc;
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            font-size: 11px;
+            padding: 0;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+        }
+        .btn-clear-search:hover { background: #e50914; color: #fff; }
+        .btn-clear-search.visible { display: flex; }
+        body.mobile-mode .search-box { width: 100%; margin-left: 0; margin-top: 2px; gap: 6px; }
+        body.mobile-mode .search-input-wrap { flex: 1; width: auto; min-width: 0; }
+        body.mobile-mode .search-box > button { flex-shrink: 0; padding: 8px 12px; }
+
+        /* 語音搜尋按鈕 */
+        .btn-voice {
+            background: #262626;
+            border: 1px solid #4a4a4a;
+            color: #fff;
+            padding: 8px 11px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 15px;
+            flex-shrink: 0;
+            transition: all 0.2s;
+        }
+        .btn-voice:hover { background: #363636; border-color: #666; }
+        .btn-voice.listening {
+            background: #b91c1c;
+            border-color: #ef4444;
+            color: #fff;
+            animation: voicePulse 1.1s infinite;
+        }
+        @keyframes voicePulse {
+            0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+            70% { box-shadow: 0 0 0 8px rgba(239, 68, 68, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+        }
+
+        .ad-switch-box {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-left: 6px;
+            font-size: 13px;
+            color: #00ff88;
+            background: #1e2a22;
+            padding: 6px 12px;
+            border-radius: 6px;
+            border: 1px solid #235534;
+        }
+        .ad-switch-box input[type="checkbox"] { cursor: pointer; width: 16px; height: 16px; accent-color: #00cc66; flex-shrink: 0; }
+        .ad-switch-box label { cursor: pointer; user-select: none; }
+        body.mobile-mode .ad-switch-box { width: 100%; margin-left: 0; font-size: 12px; padding: 6px 10px; }
+
+        /* 主排版 */
+        .main-layout { display: grid; grid-template-columns: 1fr 340px; gap: 20px; margin-bottom: 20px; }
+        body.mobile-mode .main-layout { grid-template-columns: 1fr; gap: 14px; margin-bottom: 16px; }
+
+        .player-column { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+        body.mobile-mode .player-column { gap: 8px; }
+
+        .player-box {
+            background: #000;
+            border-radius: 8px;
+            overflow: hidden;
+            position: relative;
+            user-select: none;
+            width: 100%;
+        }
+        body.mobile-mode .player-box {
+            touch-action: none !important;
+            overscroll-behavior: none !important;
+        }
+
+        /* Android / 桌面原生全螢幕 */
+        .player-box:fullscreen,
+        .player-box:-webkit-full-screen {
+            width: 100vw !important;
+            height: 100vh !important;
+            height: 100dvh !important;
+            border-radius: 0 !important;
+            touch-action: none !important;
+            background: #000 !important;
+        }
+
+        /* iPhone (Safari & Chrome) 滿版全螢幕 */
+        .player-box.pseudo-fullscreen {
+            position: fixed !important;
+            inset: 0 !important;
+            width: 100vw !important;
+            height: 100vh !important;
+            height: 100dvh !important;
+            z-index: 99999 !important;
+            border-radius: 0 !important;
+            background: #000 !important;
+            touch-action: none !important;
+            margin: 0 !important;
+            padding: 0 !important;
+        }
+
+        /* 直立握持全螢幕時自動順時針旋轉 90 度 */
+        @media screen and (orientation: portrait) {
+            .player-box.pseudo-fullscreen.auto-rotate-landscape {
+                inset: auto !important;
+                width: 100vh !important;
+                width: 100dvh !important;
+                height: 100vw !important;
+                top: 50% !important;
+                left: 50% !important;
+                transform: translate(-50%, -50%) rotate(90deg) !important;
+                transform-origin: center center !important;
+            }
+        }
+
+        .player-box.hide-cursor { cursor: none !important; }
+        .player-box.hide-cursor * { cursor: none !important; }
+
+        /* 全螢幕左上角片名與集數頂部浮動欄 */
+        .video-top-bar {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            background: linear-gradient(rgba(0,0,0,0.88), transparent);
+            padding: 14px max(20px, env(safe-area-inset-right)) 28px max(20px, env(safe-area-inset-left));
+            color: #fff;
+            font-size: 16px;
+            font-weight: bold;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.25s ease-in-out;
+            z-index: 1200;
+            display: none;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+        }
+        .video-top-bar-title {
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            text-shadow: 0 1px 4px rgba(0,0,0,0.95);
+        }
+        body.mobile-mode .video-top-bar {
+            padding: max(12px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) 24px max(18px, env(safe-area-inset-left));
+            font-size: 14px;
+        }
+        .player-box:fullscreen .video-top-bar,
+        .player-box:-webkit-full-screen .video-top-bar,
+        .player-box.pseudo-fullscreen .video-top-bar {
+            display: flex;
+        }
+        .video-top-bar.show { opacity: 1; pointer-events: auto; }
+
+        .btn-exit-fs-top {
+            background: rgba(255, 255, 255, 0.16);
+            border: 1px solid rgba(255, 255, 255, 0.38);
+            color: #fff;
+            padding: 5px 12px;
+            border-radius: 6px;
+            font-size: 12px;
+            flex-shrink: 0;
+        }
+
+        video {
+            width: 100%;
+            height: 440px;
+            background: #000;
+            display: block;
+            cursor: pointer;
+            transition: filter 0.06s linear;
+        }
+        body.mobile-mode video {
+            aspect-ratio: 16 / 9;
+            height: auto;
+            max-height: 70vh;
+        }
+        .player-box:fullscreen video,
+        .player-box:-webkit-full-screen video,
+        .player-box.pseudo-fullscreen video {
+            width: 100% !important;
+            height: 100% !important;
+            max-height: none !important;
+            aspect-ratio: auto !important;
+            object-fit: contain !important;
+        }
+
+        /* 播放器中央轉圈 Loading + 即時下載速度 OSD */
+        .player-loading-overlay {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.82);
+            border: 1px solid rgba(255, 255, 255, 0.22);
+            border-radius: 14px;
+            padding: 16px 24px;
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            z-index: 2300;
+            backdrop-filter: blur(8px);
+            min-width: 170px;
+            text-align: center;
+            box-shadow: 0 6px 24px rgba(0,0,0,0.65);
+        }
+        .player-loading-overlay.show {
+            display: flex;
+        }
+        .loading-spinner {
+            width: 34px;
+            height: 34px;
+            border: 3.5px solid rgba(255, 255, 255, 0.2);
+            border-top-color: #00ff88;
+            border-radius: 50%;
+            animation: spinLoader 0.85s linear infinite;
+        }
+        @keyframes spinLoader {
+            to { transform: rotate(360deg); }
+        }
+        .loading-speed-text {
+            font-size: 13px;
+            font-weight: bold;
+            color: #00ff88;
+            font-family: monospace;
+            white-space: nowrap;
+        }
+        .loading-status-sub {
+            font-size: 11px;
+            color: #ccc;
+        }
+        .btn-dead-link-switch {
+            margin-top: 4px;
+            background: #e50914;
+            border: 1px solid #ff4d4d;
+            color: #fff;
+            padding: 6px 14px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: bold;
+            cursor: pointer;
+            box-shadow: 0 2px 10px rgba(229, 9, 20, 0.5);
+            animation: voicePulse 1.3s infinite;
+        }
+        .btn-dead-link-switch:hover {
+            background: #ff1e27;
+        }
+
+        /* 選集列表上方的「一鍵換源」面板 */
+        .source-switch-bar {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .btn-switch-source {
+            background: #1b2e3c;
+            border: 1px solid #2b6cb0;
+            color: #63b3ed;
+            padding: 4px 10px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: bold;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            white-space: nowrap;
+        }
+        .btn-switch-source:hover {
+            background: #253f52;
+            color: #fff;
+        }
+        .alt-sources-panel {
+            display: none;
+            background: #12171d;
+            border: 1px solid #263849;
+            border-radius: 6px;
+            padding: 8px 10px;
+            margin-bottom: 10px;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .alt-sources-panel.show {
+            display: flex;
+        }
+        .alt-sources-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 12px;
+            color: #90cdf4;
+            font-weight: bold;
+        }
+        .alt-sources-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+        .alt-source-chip {
+            background: #1e293b;
+            border: 1px solid #38bdf8;
+            color: #e0f2fe;
+            padding: 5px 10px;
+            border-radius: 5px;
+            font-size: 12px;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+        .alt-source-chip:hover {
+            background: #0284c7;
+            color: #fff;
+        }
+        .alt-source-chip.active-source {
+            background: #006633;
+            border-color: #00ff88;
+            color: #fff;
+            font-weight: bold;
+        }
+
+        /* 手機端手勢即時 OSD */
+        .gesture-osd {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.84);
+            border: 1px solid rgba(255, 255, 255, 0.28);
+            color: #fff;
+            padding: 14px 24px;
+            border-radius: 14px;
+            font-size: 15px;
+            font-weight: bold;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.12s ease;
+            backdrop-filter: blur(8px);
+            z-index: 2500;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 8px;
+            min-width: 175px;
+            text-align: center;
+        }
+        .gesture-osd.show { opacity: 1; }
+        .gesture-osd-sub {
+            font-size: 12px;
+            color: #00ff88;
+            font-family: monospace;
+        }
+        .gesture-osd-bar {
+            width: 100%;
+            height: 5px;
+            background: rgba(255,255,255,0.25);
+            border-radius: 3px;
+            overflow: hidden;
+            position: relative;
+        }
+        .gesture-osd-fill {
+            height: 100%;
+            background: #00ff88;
+            width: 50%;
+            transition: background-color 0.15s;
+        }
+
+        /* 底部控制列：一般模式獨立接在影片下方（100%不遮擋畫面與字幕），全螢幕模式浮動於底部並自動淡出 */
+        .custom-controls {
+            position: relative;
+            width: 100%;
+            background: #141414;
+            border-top: 1px solid #242424;
+            display: flex;
+            flex-direction: column;
+            padding: 6px 14px 10px;
+            gap: 4px;
+            opacity: 1;
+            pointer-events: auto;
+            transition: opacity 0.25s ease-in-out;
+            z-index: 1200;
+        }
+        body.mobile-mode .custom-controls {
+            padding: 5px 10px 8px;
+            gap: 3px;
+        }
+        .player-box:fullscreen .custom-controls,
+        .player-box:-webkit-full-screen .custom-controls,
+        .player-box.pseudo-fullscreen .custom-controls {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            border-top: none;
+            background: linear-gradient(transparent, rgba(0,0,0,0.95));
+            padding: 8px max(16px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+            opacity: 0;
+            pointer-events: none;
+        }
+        .player-box:fullscreen .custom-controls.show,
+        .player-box:-webkit-full-screen .custom-controls.show,
+        .player-box.pseudo-fullscreen .custom-controls.show {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        .progress-bar-wrap {
+            width: 100%;
+            height: 20px;
+            display: flex;
+            align-items: center;
+            cursor: pointer;
+            position: relative;
+            touch-action: none;
+        }
+        .progress-bar-bg {
+            width: 100%;
+            height: 5px;
+            background: rgba(255,255,255,0.28);
+            border-radius: 3px;
+            position: relative;
+            transition: height 0.15s;
+        }
+        .progress-bar-wrap:hover .progress-bar-bg { height: 7px; }
+        .progress-bar-fill { height: 100%; background: #e50914; border-radius: 3px; width: 0%; pointer-events: none; }
+
+        .controls-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; min-width: 0; }
+        .controls-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex-shrink: 1; }
+        .controls-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+        body.mobile-mode .controls-left { gap: 4px; }
+        body.mobile-mode .controls-right { gap: 4px; }
+
+        .ctrl-btn {
+            background: none;
+            border: none;
+            color: #fff;
+            cursor: pointer;
+            font-size: 16px;
+            padding: 4px 6px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+        #fs-btn {
+            background: rgba(255, 255, 255, 0.14);
+            border: 1px solid rgba(255, 255, 255, 0.28);
+            border-radius: 5px;
+            padding: 4px 8px;
+            font-weight: bold;
+            flex-shrink: 0;
+        }
+        .ctrl-btn:hover { color: #e50914; }
+        body.mobile-mode .ctrl-btn { font-size: 15px; padding: 4px 5px; }
+
+        .time-display { font-size: 13px; color: #ddd; font-family: monospace; user-select: none; white-space: nowrap; }
+        body.mobile-mode .time-display { font-size: 10.5px; }
+
+        .volume-box { display: flex; align-items: center; gap: 8px; }
+        .volume-slider {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 85px;
+            height: 5px;
+            background: #555;
+            border-radius: 3px;
+            outline: none;
+            cursor: pointer;
+            margin: 0;
+            padding: 0;
+        }
+        .volume-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 13px;
+            height: 13px;
+            border-radius: 50%;
+            background: #fff;
+            cursor: pointer;
+            box-shadow: 0 0 4px rgba(0,0,0,0.6);
+            transition: transform 0.1s;
+        }
+        .volume-slider::-webkit-slider-thumb:hover { transform: scale(1.25); background: #e50914; }
+        .volume-slider::-moz-range-thumb { width: 13px; height: 13px; border-radius: 50%; background: #fff; border: none; cursor: pointer; }
+        .volume-pct-label { font-size: 11px; color: #bbb; font-family: monospace; min-width: 34px; }
+        body.mobile-mode .volume-slider,
+        body.mobile-mode .volume-pct-label { display: none; }
+
+        .seek-ripple {
+            position: absolute;
+            top: 50%;
+            transform: translateY(-50%) scale(0.7);
+            background: rgba(0, 0, 0, 0.78);
+            border: 1px solid rgba(255, 255, 255, 0.4);
+            color: #fff;
+            padding: 16px 28px;
+            border-radius: 35px;
+            font-size: 16px;
+            font-weight: bold;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.2s, transform 0.2s;
+            backdrop-filter: blur(6px);
+            z-index: 2200;
+        }
+        body.mobile-mode .seek-ripple { padding: 12px 20px; font-size: 14px; border-radius: 25px; }
+        .seek-ripple.active { opacity: 1; transform: translateY(-50%) scale(1.05); }
+        #ripple-left { left: 10%; }
+        #ripple-right { right: 10%; }
+
+        .skip-toast {
+            position: absolute;
+            top: 48px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0, 204, 102, 0.95);
+            color: #000;
+            padding: 8px 20px;
+            border-radius: 20px;
+            font-size: 14px;
+            font-weight: bold;
+            display: none;
+            z-index: 2200;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.6);
+            pointer-events: none;
+            white-space: nowrap;
+        }
+        body.mobile-mode .skip-toast { top: 44px; padding: 6px 14px; font-size: 12px; }
+
+        .player-bottom-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 11px 16px;
+            background: #181818;
+            border: 1px solid #2a2a2a;
+            border-radius: 8px;
+        }
+        body.mobile-mode .player-bottom-bar { padding: 10px 14px; }
+
+        .playing-title { font-size: 15px; font-weight: bold; word-break: break-all; }
+        body.mobile-mode .playing-title { font-size: 14px; }
+
+        .op-ed-wrap { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
+        body.mobile-mode .op-ed-wrap { gap: 4px; }
+
+        .skip-btn {
+            background: #252525;
+            border: 1px solid #444;
+            color: #ccc;
+            padding: 4px 10px;
+            border-radius: 4px;
+            font-size: 12px;
+            cursor: pointer;
+            transition: all 0.2s;
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+        body.mobile-mode .skip-btn { padding: 3px 5px; font-size: 10px; }
+        .skip-btn:hover { background: #333; color: #fff; }
+        .skip-btn.active { background: #193322; border-color: #00cc66; color: #00ff88; font-weight: bold; }
+
+        /* 選集列表 */
+        .episodes-box { background: #181818; border-radius: 8px; padding: 15px; max-height: 490px; overflow-y: auto; }
+        body.mobile-mode .episodes-box { padding: 12px; max-height: 280px; }
+
+        .episodes-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+        .episodes-title { font-weight: bold; font-size: 15px; }
+        body.mobile-mode .episodes-title { font-size: 14px; }
+
+        .fav-btn {
+            background: #252525;
+            border: 1px solid #444;
+            color: #bbb;
+            padding: 4px 12px;
+            border-radius: 20px;
+            font-size: 13px;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            transition: all 0.2s;
+        }
+        body.mobile-mode .fav-btn { padding: 4px 10px; font-size: 12px; }
+        .fav-btn:hover { background: #333; border-color: #666; }
+        .fav-btn.active { color: #ffbb00; border-color: #ffaa00; background: #2f2717; font-weight: bold; }
+
+        .episodes-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: 8px; }
+        body.mobile-mode .episodes-grid { grid-template-columns: repeat(auto-fill, minmax(68px, 1fr)); gap: 6px; }
+
+        .ep-btn {
+            padding: 8px 5px;
+            font-size: 12px;
+            background: #222;
+            border: 1px solid #333;
+            color: #bbb;
+            text-align: center;
+            border-radius: 4px;
+            cursor: pointer;
+            text-overflow: ellipsis;
+            overflow: hidden;
+            white-space: nowrap;
+        }
+        .ep-btn:hover { background: #333; color: #fff; }
+        .ep-btn.active { background: #cc0000; border-color: #cc0000; color: #fff; font-weight: bold; }
+
+        /* 最近觀看紀錄 */
+        .history-section { background: #181818; border-radius: 8px; padding: 12px 16px; margin-bottom: 20px; }
+        body.mobile-mode .history-section { padding: 10px 12px; margin-bottom: 16px; }
+
+        .history-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+        .history-title { font-size: 14px; font-weight: bold; color: #00cc66; display: flex; align-items: center; gap: 6px; }
+        body.mobile-mode .history-title { font-size: 13px; }
+
+        .history-clear-btn { background: transparent; border: none; color: #888; font-size: 12px; cursor: pointer; padding: 2px 6px; }
+        .history-clear-btn:hover { color: #ff4444; }
+        .history-scroll { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 6px; scroll-behavior: smooth; -webkit-overflow-scrolling: touch; }
+        .history-scroll::-webkit-scrollbar { height: 6px; }
+        .history-scroll::-webkit-scrollbar-thumb { background: #333; border-radius: 3px; }
+
+        .history-card {
+            flex: 0 0 120px;
+            background: #222;
+            border-radius: 6px;
+            overflow: hidden;
+            cursor: pointer;
+            position: relative;
+            border: 1px solid #333;
+            transition: transform 0.15s, border-color 0.15s;
+        }
+        body.mobile-mode .history-card { flex: 0 0 100px; }
+        .history-card:hover { transform: translateY(-3px); border-color: #00cc66; }
+
+        .history-thumb-wrap { width: 100%; height: 168px; position: relative; background: #111; }
+        body.mobile-mode .history-thumb-wrap { height: 140px; }
+        .history-thumb { width: 100%; height: 100%; object-fit: cover; object-position: top center; }
+        .history-source-tag {
+            position: absolute;
+            top: 4px;
+            left: 4px;
+            background: rgba(15, 23, 42, 0.86);
+            border: 1px solid rgba(56, 189, 248, 0.45);
+            color: #7dd3fc;
+            font-size: 9.5px;
+            padding: 1px 5px;
+            border-radius: 3px;
+            white-space: nowrap;
+            max-width: calc(100% - 28px);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            z-index: 4;
+            pointer-events: none;
+        }
+        .btn-dead-link-switch:disabled {
+            background: #333;
+            border-color: #555;
+            color: #aaa;
+            box-shadow: none;
+            animation: none;
+            cursor: default;
+        }
+        .history-ep-tag { position: absolute; bottom: 4px; right: 4px; background: rgba(0,0,0,0.85); color: #00ff88; font-size: 10px; padding: 2px 6px; border-radius: 3px; white-space: nowrap; max-width: 90%; overflow: hidden; text-overflow: ellipsis; }
+        .history-info { padding: 6px 8px; }
+        .history-name { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+        body.mobile-mode .history-name { font-size: 11px; }
+        .history-del-btn { position: absolute; top: 3px; right: 3px; background: rgba(0,0,0,0.65); border: none; color: #fff; width: 20px; height: 20px; border-radius: 50%; font-size: 11px; display: flex; align-items: center; justify-content: center; cursor: pointer; z-index: 5; }
+        .history-del-btn:hover { background: #e50914; }
+
+        /* 分類列 */
+        .category-container { background: #161616; padding: 12px 16px; border-radius: 8px; margin-bottom: 20px; border: 1px solid #252525; }
+        body.mobile-mode .category-container { padding: 10px 12px; margin-bottom: 16px; }
+        .category-row { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; align-items: center; -webkit-overflow-scrolling: touch; }
+        body.mobile-mode .category-row { gap: 6px; padding-bottom: 2px; }
+        .cat-btn { padding: 6px 14px; background: #222; border: 1px solid #3a3a3a; color: #ccc; border-radius: 20px; font-size: 13px; cursor: pointer; white-space: nowrap; transition: all 0.2s; }
+        body.mobile-mode .cat-btn { padding: 5px 12px; font-size: 12px; }
+        .cat-btn:hover { background: #333; color: #fff; }
+        .cat-btn.active { background: #e50914; border-color: #e50914; color: #fff; font-weight: bold; }
+        .cat-btn.fav-tab { border-color: #ffaa00; color: #ffbb00; }
+        .cat-btn.fav-tab.active { background: #ffaa00; color: #000; font-weight: bold; border-color: #ffaa00; }
+
+        /* 影片網格 */
+        .movie-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 15px; }
+        body.mobile-mode .movie-grid { grid-template-columns: repeat(auto-fill, minmax(105px, 1fr)); gap: 10px; }
+
+        .movie-card { background: #1c1c1c; border-radius: 6px; overflow: hidden; cursor: pointer; transition: transform 0.2s, box-shadow 0.2s; position: relative; }
+        .movie-card:hover { transform: translateY(-4px); box-shadow: 0 4px 12px rgba(0,0,0,0.5); }
+        .movie-card img { width: 100%; aspect-ratio: 140 / 195; object-fit: cover; background: #252525; display: block; }
+        .movie-name { padding: 8px 6px; font-size: 13px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        body.mobile-mode .movie-name { padding: 6px 4px; font-size: 12px; }
+        .movie-note { position: absolute; top: 6px; right: 6px; background: rgba(0,0,0,0.75); font-size: 11px; padding: 2px 5px; border-radius: 3px; color: #ff9800; }
+        body.mobile-mode .movie-note { top: 4px; right: 4px; font-size: 10px; padding: 1px 4px; }
+
+        .card-progress-tag { position: absolute; bottom: 32px; right: 6px; background: rgba(0,0,0,0.85); font-size: 10.5px; padding: 2px 6px; border-radius: 3px; color: #00ff88; font-weight: 500; border: 1px solid rgba(0, 255, 136, 0.3); }
+        body.mobile-mode .card-progress-tag { bottom: 28px; right: 4px; font-size: 9.5px; padding: 1px 5px; }
+
+        .card-star-btn {
+            position: absolute;
+            top: 6px;
+            left: 6px;
+            width: 26px;
+            height: 26px;
+            background: rgba(0, 0, 0, 0.75);
+            color: #ffcc00;
+            border: 1px solid rgba(255, 204, 0, 0.6);
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 14px;
+            cursor: pointer;
+            z-index: 10;
+            transition: transform 0.15s, background 0.15s;
+        }
+        body.mobile-mode .card-star-btn { top: 4px; left: 4px; width: 22px; height: 22px; font-size: 12px; }
+        .card-star-btn:hover { transform: scale(1.15); background: rgba(229, 9, 20, 0.85); color: #fff; border-color: #e50914; }
+
+        .pagination { display: flex; justify-content: center; gap: 12px; align-items: center; margin: 30px 0; flex-wrap: wrap; }
+        body.mobile-mode .pagination { gap: 8px; margin: 20px 0; }
+        .pagination button { background: #222; color: #fff; padding: 8px 16px; border: 1px solid #3a3a3a; transition: all 0.2s; }
+        body.mobile-mode .pagination button { padding: 6px 12px; font-size: 13px; }
+        .pagination button:hover:not(:disabled) { background: #333; border-color: #666; }
+        .pagination button:disabled { opacity: 0.38; cursor: not-allowed; pointer-events: none; }
+        .page-indicator-wrap { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+        .page-end-hint { font-size: 11px; color: #ff9800; display: none; }
+        .page-end-hint.show { display: block; }
+    </style>
+</head>
+<body>
+    <div class="ios-status-bar-guard"></div>
+    <div class="auth-gate" id="auth-gate">
+        <div class="auth-card">
+            <h2>🔐 Web TVBox 影視中心</h2>
+            <p>請輸入專屬授權金鑰以開啟影視服務</p>
+            <input type="text" class="auth-input" id="access-key-input" placeholder="例如：VIP-XXXX-XXXX-XXXX" onkeydown="if(event.key==='Enter') submitAccessKey()">
+            <button class="auth-submit-btn" id="auth-submit-btn" onclick="submitAccessKey()">驗證並進入</button>
+            <div class="auth-err-msg" id="auth-err-msg"></div>
+            <div class="auth-notice-box">
+                ⚠️ <strong>單一裝置綁定提醒：</strong><br>
+                每組金鑰僅限於首次啟用的 1 台裝置使用。請務必使用常用瀏覽器（Chrome / Safari）開啟並加入書籤，<strong>切勿使用無痕模式或 LINE 內建瀏覽器</strong>，以免換機或清除快取導致綁定失效。
+            </div>
+        </div>
+    </div>
+
+
+    <div class="header">
+        <span class="auth-pill" id="auth-status-pill" style="display:none;">🔑 驗證中...</span>
+        <button class="btn-logout-key" id="btn-logout-key" onclick="logoutAccessKey()" style="display:none;">🚪 登出</button>
+        <button class="btn-mode-switch" id="mode-switch-btn" onclick="toggleDeviceMode()">📱 切換手機版</button>
+
+        <div class="header-row-selects">
+            <select id="line-select" onchange="parseSelectedLine(false)"><option value="">載入隱藏線路中...</option></select>
+            <button onclick="parseSelectedLine(false)" style="flex-shrink:0;">解析站點</button>
+            <select id="site-select" onchange="onSiteChange()"><option value="">等待解析站點...</option></select>
+        </div>
+
+        <div class="ad-switch-box">
+            <input type="checkbox" id="ai-ad-skip-chk">
+            <label for="ai-ad-skip-chk">⚡ 文字精準識別：澳門新葡京娛樂城 (+26s)</label>
+        </div>
+
+        <div class="search-box">
+            <div class="search-input-wrap">
+                <input type="text" id="search-input" placeholder="繁簡皆可或點擊語音..." oninput="toggleClearSearchBtn()" onkeydown="if(event.key==='Enter') doSearch()">
+                <button type="button" class="btn-clear-search" id="clear-search-btn" title="清除搜尋內容" onclick="clearSearchInput()">✕</button>
+            </div>
+            <button class="btn-voice" id="voice-search-btn" title="語音輸入搜尋" onclick="startVoiceSearch()">🎤</button>
+            <button onclick="doSearch()">搜尋</button>
+        </div>
+    </div>
+
+    <div class="main-layout">
+        <div class="player-column">
+            <div class="player-box" id="player-box">
+                <div class="video-top-bar" id="video-top-bar">
+                    <span class="video-top-bar-title" id="fs-playing-title">目前尚未播放影片</span>
+                    <button class="btn-exit-fs-top" onclick="event.stopPropagation(); toggleFullscreen()">✕ 退出全螢幕</button>
+                </div>
+
+                <video id="video-player" autoplay playsinline webkit-playsinline x5-playsinline x5-video-player-type="h5" crossorigin="anonymous"></video>
+
+                <!-- 播放器中央轉圈 Loading + 即時下載速度 -->
+                <div class="player-loading-overlay" id="player-loading-overlay">
+                    <div class="loading-spinner" id="loading-spinner"></div>
+                    <div class="loading-speed-text" id="loading-speed-text">正在連線片源...</div>
+                    <div class="loading-status-sub" id="loading-status-sub">請稍候</div>
+                    <button type="button" class="btn-dead-link-switch" id="btn-dead-link-switch" style="display:none;" onclick="event.stopPropagation(); triggerSmartSourceSwitch(true)">🔄 資源無回應，點此自動換源</button>
+                </div>
+
+                <div class="skip-toast" id="skip-toast">⚡ 識別到「澳門新葡京」，已自動跳過 26 秒</div>
+
+                <div class="seek-ripple" id="ripple-left">⏪ 10 秒</div>
+                <div class="seek-ripple" id="ripple-right">10 秒 ⏩</div>
+
+                <div class="gesture-osd" id="gesture-osd">
+                    <div id="gesture-osd-text">☀️ 亮度 100%</div>
+                    <div class="gesture-osd-sub" id="gesture-osd-sub" style="display:none;">+00:00</div>
+                    <div class="gesture-osd-bar" id="gesture-osd-bar">
+                        <div class="gesture-osd-fill" id="gesture-osd-fill"></div>
+                    </div>
+                </div>
+
+                <div class="custom-controls" id="custom-controls">
+                    <div class="progress-bar-wrap" id="progress-wrap">
+                        <div class="progress-bar-bg">
+                            <div class="progress-bar-fill" id="progress-fill"></div>
+                        </div>
+                    </div>
+                    <div class="controls-row">
+                        <div class="controls-left">
+                            <button class="ctrl-btn" id="play-btn">▶</button>
+                            <div class="volume-box">
+                                <button class="ctrl-btn" id="mute-btn">🔊</button>
+                                <input type="range" class="volume-slider" id="volume-slider" min="0" max="1" step="0.01" value="1">
+                                <span class="volume-pct-label" id="volume-pct-label">100%</span>
+                            </div>
+                            <span class="time-display" id="time-display">00:00 / 00:00</span>
+                        </div>
+                        <div class="controls-right">
+                            <div class="op-ed-wrap" id="op-ed-wrap" style="display: none;">
+                                <button class="skip-btn" id="btn-set-op" onclick="event.stopPropagation(); toggleSetOp()">⏭ 片頭</button>
+                                <button class="skip-btn" id="btn-set-ed" onclick="event.stopPropagation(); toggleSetEd()">⏮ 片尾</button>
+                            </div>
+                            <button class="ctrl-btn" id="vfs-btn" title="直式全螢幕（AI短劇專用）">📱 直式</button>
+                            <button class="ctrl-btn" id="fs-btn">⛶ 全螢幕</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="player-bottom-bar">
+                <div class="playing-title" id="playing-title">目前尚未播放影片</div>
+                <span class="active-source-badge" id="active-source-badge" style="display:none;"></span>
+            </div>
+        </div>
+
+        <div class="episodes-box">
+            <div class="episodes-header">
+                <div class="episodes-title">選集列表</div>
+                <div class="source-switch-bar">
+                    <button class="btn-switch-source" id="btn-switch-source" onclick="triggerSmartSourceSwitch(false)" style="display: none;" title="從上傳設定檔的其他直鏈搜尋可播放來源">🔄 換源</button>
+                    <button class="fav-btn" id="fav-toggle-btn" onclick="toggleCurrentFavorite()" style="display: none;">☆ 加入最愛</button>
+                </div>
+            </div>
+            <div class="alt-sources-panel" id="alt-sources-panel">
+                <div class="alt-sources-header">
+                    <span id="alt-sources-status">🔍 正在搜尋設定檔內的替代直鏈...</span>
+                    <button type="button" style="background:none;border:none;color:#888;padding:0 4px;font-size:12px;" onclick="closeAltSourcesPanel()">✕</button>
+                </div>
+                <div class="alt-sources-list" id="alt-sources-list"></div>
+            </div>
+            <div class="episodes-grid" id="episodes-grid">請點選下方影片查看選集</div>
+        </div>
+    </div>
+
+    <div class="history-section" id="history-section" style="display: none;">
+        <div class="history-header">
+            <div class="history-title">🕒 最近觀看紀錄</div>
+            <button class="history-clear-btn" onclick="clearAllHistory()">清空紀錄</button>
+        </div>
+        <div class="history-scroll" id="history-scroll"></div>
+    </div>
+
+    <div class="category-container">
+        <div class="category-row" id="category-row">
+            <button class="cat-btn fav-tab" id="fav-tab-btn" onclick="showFavoritesTab(this)">⭐ 我的最愛 (<span id="fav-count">0</span>)</button>
+            <button class="cat-btn active" id="btn-cat-all" onclick="changeCategory('', this)">全部最新</button>
+            <span id="site-dynamic-categories" style="display: flex; gap: 8px;"></span>
+        </div>
+    </div>
+
+    <canvas id="ocr-canvas" width="280" height="100" style="display:none;"></canvas>
+
+    <div class="movie-grid" id="movie-grid">載入片庫中...</div>
+
+    <div class="pagination" id="pagination" style="display: none;">
+        <button id="btn-first-page" onclick="goToFirstPage()" style="display: none;">⏮ 首頁</button>
+        <button id="btn-prev-page" onclick="changePage(-1)">上一頁</button>
+        <div class="page-indicator-wrap">
+            <span id="page-indicator">第 1 頁</span>
+            <span class="page-end-hint" id="page-end-hint">已是最後一頁</span>
+        </div>
+        <button id="btn-next-page" onclick="changePage(1)">下一頁</button>
+    </div>
+
+    <script>
+        const video = document.getElementById('video-player');
+        const playerBox = document.getElementById('player-box');
+        const customControls = document.getElementById('custom-controls');
+        const playBtn = document.getElementById('play-btn');
+        const fsBtn = document.getElementById('fs-btn');
+        const vfsBtn = document.getElementById('vfs-btn');
+        const muteBtn = document.getElementById('mute-btn');
+        const volumeSlider = document.getElementById('volume-slider');
+        const volumePctLabel = document.getElementById('volume-pct-label');
+        const progressWrap = document.getElementById('progress-wrap');
+        const progressFill = document.getElementById('progress-fill');
+        const timeDisplay = document.getElementById('time-display');
+
+        const skipToast = document.getElementById('skip-toast');
+        const aiAdSkipChk = document.getElementById('ai-ad-skip-chk');
+        const rippleLeft = document.getElementById('ripple-left');
+        const rippleRight = document.getElementById('ripple-right');
+        const favToggleBtn = document.getElementById('fav-toggle-btn');
+        const btnSwitchSource = document.getElementById('btn-switch-source');
+        const altSourcesPanel = document.getElementById('alt-sources-panel');
+        const altSourcesStatus = document.getElementById('alt-sources-status');
+        const altSourcesList = document.getElementById('alt-sources-list');
+        const favCountSpan = document.getElementById('fav-count');
+
+        const loadingOverlay = document.getElementById('player-loading-overlay');
+        const loadingSpinner = document.getElementById('loading-spinner');
+        const loadingSpeedText = document.getElementById('loading-speed-text');
+        const loadingStatusSub = document.getElementById('loading-status-sub');
+        const btnDeadLinkSwitch = document.getElementById('btn-dead-link-switch');
+        const modeSwitchBtn = document.getElementById('mode-switch-btn');
+        const voiceSearchBtn = document.getElementById('voice-search-btn');
+
+        const gestureOsd = document.getElementById('gesture-osd');
+        const gestureOsdText = document.getElementById('gesture-osd-text');
+        const gestureOsdSub = document.getElementById('gesture-osd-sub');
+        const gestureOsdBar = document.getElementById('gesture-osd-bar');
+        const gestureOsdFill = document.getElementById('gesture-osd-fill');
+
+        const videoTopBar = document.getElementById('video-top-bar');
+        const fsPlayingTitle = document.getElementById('fs-playing-title');
+
+        const ocrCanvas = document.getElementById('ocr-canvas');
+        const ocrCtx = ocrCanvas.getContext('2d', { willReadFrequently: true });
+
+        let hlsInstance = null;
+        let currentPage = 1;
+        let totalPages = 0;
+        let isLastPageReached = false;
+        let currentTypeId = '';
+        let currentSearchWord = '';
+        let currentRawSearchWord = '';
+
+        // 兩岸影視譯名雙向對照庫（解決台灣譯名與大陸資源站片名不同導致搜不到的問題）
+        const TW_CN_TITLE_ALIASES = [
+            ['今際之國的闖關者', '弥留之国的爱丽丝'],
+            ['神隱少女', '千与千寻'],
+            ['霍爾的移動城堡', '哈尔的移动城堡'],
+            ['魔法公主', '幽灵公主'],
+            ['風之谷', '风之谷'],
+            ['天空之城', '天空之城'],
+            ['龍貓', '龙猫'],
+            ['魔女宅急便', '魔女宅急便'],
+            ['紅豬', '红猪'],
+            ['平成狸合戰', '百变狸猫'],
+            ['心之谷', '侧耳倾听'],
+            ['貓的報恩', '猫的报恩'],
+            ['地海戰記', '地海战记'],
+            ['崖上的波妞', '悬崖上的金鱼姬'],
+            ['借物少女艾莉緹', '借东西的小人阿莉埃蒂'],
+            ['來自紅花坂', '虞美人盛开的山坡'],
+            ['風起', '起风了'],
+            ['輝耀姬物語', '辉夜姬物语'],
+            ['回憶中的瑪妮', '记忆中的玛妮'],
+            ['蒼鷺與少年', '你想活出怎样的人生'],
+            ['螢火蟲之墓', '萤火虫之墓'],
+            ['兒時的點點滴滴', '岁月的童话'],
+            ['你的名字', '你的名字。'],
+            ['鈴芽之旅', '铃芽之旅'],
+            ['天氣之子', '天气之子'],
+            ['言葉之庭', '言叶之庭'],
+            ['秒速5公分', '秒速5厘米'],
+            ['追逐繁星的孩子', '追逐繁星的孩子'],
+            ['雲之彼端，約定的地方', '云之彼端，约定的地方'],
+            ['星之聲', '星之声'],
+            ['跳躍吧！時空少女', '穿越时空的少女'],
+            ['夏日大作戰', '夏日大作战'],
+            ['狼的孩子雨和雪', '狼的孩子雨和雪'],
+            ['怪物的孩子', '怪物之子'],
+            ['未來的未來', '未来的未来'],
+            ['龍與雀斑公主', '雀斑公主'],
+            ['排球少年', '排球少年!!'],
+            ['排球少年！！垃圾場的決戰', '排球少年！！垃圾场决战'],
+            ['鬼滅之刃', '鬼灭之刃'],
+            ['鬼滅之刃 無限列車篇', '鬼灭之刃 剧场版 无限列车篇'],
+            ['咒術迴戰', '咒术回战'],
+            ['葬送的芙莉蓮', '葬送的芙莉莲'],
+            ['間諜家家酒', '间谍过家家'],
+            ['我推的孩子', '我推的孩子'],
+            ['鏈鋸人', '电锯人'],
+            ['進擊的巨人', '进击的巨人'],
+            ['我的英雄學院', '我的英雄学院'],
+            ['一拳超人', '一拳超人'],
+            ['路人超能100', '灵能百分百'],
+            ['海賊王', '航海王'],
+            ['航海王', '海贼王'],
+            ['火影忍者', '火影忍者'],
+            ['慕留人', '博人传'],
+            ['名偵探柯南', '名侦探柯南'],
+            ['蠟筆小新', '蜡笔小新'],
+            ['哆啦A夢', '哆啦A梦'],
+            ['小叮噹', '哆啦A梦'],
+            ['櫻桃小丸子', '樱桃小丸子'],
+            ['灌籃高手', '灌篮高手'],
+            ['網球王子', '网球王子'],
+            ['黑子的籃球', '黑子的篮球'],
+            ['影子籃球員', '黑子的篮球'],
+            ['死神', '境·界'],
+            ['妖精的尾巴', '妖精的尾巴'],
+            ['魔導少年', '妖精的尾巴'],
+            ['獵人', '全职猎人'],
+            ['幽遊白書', '幽游白书'],
+            ['七龍珠', '龙珠'],
+            ['七龍珠Z', '龙珠Z'],
+            ['七龍珠超', '龙珠超'],
+            ['聖鬥士星矢', '圣斗士星矢'],
+            ['美少女戰士', '美少女战士'],
+            ['庫洛魔法使', '魔卡少女樱'],
+            ['百變小櫻', '魔卡少女樱'],
+            ['數碼寶貝', '数码宝贝'],
+            ['神奇寶貝', '宝可梦'],
+            ['精靈寶可夢', '宝可梦'],
+            ['遊戲王', '游戏王'],
+            ['鋼之鍊金術師', '钢之炼金术师'],
+            ['銀魂', '银魂'],
+            ['刀劍神域', '刀剑神域'],
+            ['關於我轉生變成史萊姆這檔事', '关于我转生变成史莱姆这档事'],
+            ['無職轉生', '无职转生'],
+            ['Re：從零開始的異世界生活', 'Re：从零开始的异世界生活'],
+            ['為美好的世界獻上祝福', '为美好的世界献上祝福'],
+            ['OVERLORD', '不死者之王'],
+            ['骨王', '不死者之王'],
+            ['盾之勇者成名錄', '盾之勇者成名录'],
+            ['迷宮飯', '迷宫饭'],
+            ['膽大黨', '胆大党'],
+            ['怪獸8號', '怪兽8号'],
+            ['藥師少女的獨語', '药屋少女的呢喃'],
+            ['孤獨搖滾', '孤独摇滚！'],
+            ['輝夜姬想讓人告白', '辉夜大小姐想让我告白'],
+            ['五等分的新娘', '五等分的新娘'],
+            ['青春豬頭少年', '青春猪头少年'],
+            ['紫羅蘭永恆花園', '紫罗兰永恒花园'],
+            ['聲之形', '声之形'],
+            ['我想吃掉你的胰臟', '我想吃掉你的胰脏'],
+            ['四月是你的謊言', '四月是你的谎言'],
+            ['未聞花名', '未闻花名'],
+            ['我們仍未知道那天所看見的花名', '未闻花名'],
+            ['命運石之門', '命运石之门'],
+            ['反叛的魯路修', '叛逆的鲁路修'],
+            ['新世紀福音戰士', '新世纪福音战士'],
+            ['機動戰士鋼彈', '机动战士高达'],
+            ['鋼彈', '高达'],
+            ['攻殼機動隊', '攻壳机动队'],
+            ['阿基拉', '阿基拉'],
+            ['星際牛仔', '星际牛仔'],
+            ['混沌武士', '混沌武士'],
+            ['蟲師', '虫师'],
+            ['夏目友人帳', '夏目友人帐'],
+            ['妖怪聯絡簿', '夏目友人帐'],
+            ['文豪野犬', '文豪野犬'],
+            ['東京喰種', '东京食尸鬼'],
+            ['東京復仇者', '东京复仇者'],
+            ['藍色監獄', '蓝色监狱'],
+            ['黃金神威', '黄金神威'],
+            ['冰海戰記', '海盗战记'],
+            ['來自深淵', '来自深渊'],
+            ['約定的夢幻島', '约定的梦幻岛'],
+            ['賽馬娘', '赛马娘'],
+            ['莉可麗絲', '莉可丽丝'],
+            ['電馭叛客：邊緣行者', '赛博朋克：边缘行者'],
+            ['雙城之戰', '英雄联盟：双城之战'],
+            ['腦筋急轉彎', '头脑特工队'],
+            ['腦筋急轉彎2', '头脑特工队2'],
+            ['動物方城市', '疯狂动物城'],
+            ['優獸大都會', '疯狂动物城'],
+            ['玩具總動員', '玩具总动员'],
+            ['怪獸電力公司', '怪兽电力公司'],
+            ['怪獸大學', '怪兽大学'],
+            ['海底總動員', '海底总动员'],
+            ['超人特攻隊', '超人总动员'],
+            ['汽車總動員', '赛车总动员'],
+            ['料理鼠王', '美食总动员'],
+            ['瓦力', '机器人总动员'],
+            ['天外奇蹟', '飞屋环游记'],
+            ['勇敢傳說', '勇敢传说'],
+            ['可可夜總會', '寻梦环游记'],
+            ['靈魂急轉彎', '心灵奇旅'],
+            ['路卡的夏天', '夏日友晴天'],
+            ['青春養成記', '青春变形记'],
+            ['元素方城市', '疯狂元素城'],
+            ['冰雪奇緣', '冰雪奇缘'],
+            ['魔髮奇緣', '长发公主'],
+            ['無敵破壞王', '无敌破坏王'],
+            ['大英雄天團', '超能陆战队'],
+            ['海洋奇緣', '海洋奇缘'],
+            ['尋龍使者：拉雅', '寻龙传说'],
+            ['魔法滿屋', '魔法满屋'],
+            ['星願', '星愿'],
+            ['獅子王', '狮子王'],
+            ['美女與野獸', '美女与野兽'],
+            ['阿拉丁', '阿拉丁'],
+            ['小美人魚', '小美人鱼'],
+            ['仙履奇緣', '灰姑娘'],
+            ['黑魔女：沉睡魔咒', '沉睡魔咒'],
+            ['時尚惡女：庫伊拉', '黑白魔女库伊拉'],
+            ['神偷奶爸', '神偷奶爸'],
+            ['小小兵', '小黄人大眼萌'],
+            ['馴龍高手', '驯龙高手'],
+            ['功夫熊貓', '功夫熊猫'],
+            ['史瑞克', '怪物史瑞克'],
+            ['馬達加斯加', '马达加斯加'],
+            ['冰原歷險記', '冰川时代'],
+            ['古魯家族', '疯狂原始人'],
+            ['鞋貓劍客', '穿靴子的猫'],
+            ['超級瑪利歐兄弟電影版', '超级马力欧兄弟大电影'],
+            ['蜘蛛人：新宇宙', '蜘蛛侠：平行宇宙'],
+            ['蜘蛛人：穿越新宇宙', '蜘蛛侠：纵横宇宙'],
+            ['復仇者聯盟', '复仇者联盟'],
+            ['復仇者聯盟：奧創紀元', '复仇者联盟2：奥创纪元'],
+            ['復仇者聯盟：無限之戰', '复仇者联盟3：无限战争'],
+            ['復仇者聯盟：終局之戰', '复仇者联盟4：终局之战'],
+            ['鋼鐵人', '钢铁侠'],
+            ['美國隊長', '美国队长'],
+            ['美國隊長：酷寒戰士', '美国队长2'],
+            ['美國隊長：英雄內戰', '美国队长3'],
+            ['雷神索爾', '雷神'],
+            ['雷神索爾：諸神黃昏', '雷神3：诸神黄昏'],
+            ['無敵浩克', '无敌浩克'],
+            ['黑寡婦', '黑寡妇'],
+            ['尚氣與十環傳奇', '尚气与十环传奇'],
+            ['永恆族', '永恒族'],
+            ['蜘蛛人：返校日', '蜘蛛侠：英雄归来'],
+            ['蜘蛛人：離家日', '蜘蛛侠：英雄远征'],
+            ['蜘蛛人：無家日', '蜘蛛侠：英雄无归'],
+            ['奇異博士', '奇异博士'],
+            ['奇異博士2：失控多重宇宙', '奇异博士2：疯狂多元宇宙'],
+            ['黑豹', '黑豹'],
+            ['黑豹2：瓦干達萬歲', '黑豹2'],
+            ['星際異攻隊', '银河护卫队'],
+            ['蟻人', '蚁人'],
+            ['驚奇隊長', '惊奇队长'],
+            ['死侍', '死侍'],
+            ['死侍與金鋼狼', '死侍与金刚狼'],
+            ['X戰警', 'X战警'],
+            ['X戰警：第一戰', 'X战警：第一战'],
+            ['X戰警：未來昔日', 'X战警：逆转未来'],
+            ['羅根', '金刚狼3：殊死一战'],
+            ['金鋼狼', '金刚狼'],
+            ['猛毒', '毒液'],
+            ['蝙蝠俠：開戰時刻', '蝙蝠侠：侠影之谜'],
+            ['蝙蝠俠：黑暗騎士', '蝙蝠侠：黑暗骑士'],
+            ['黑暗騎士：黎明昇起', '蝙蝠侠：黑暗骑士崛起'],
+            ['小丑', '小丑'],
+            ['小丑：雙重瘋狂', '小丑2：双重妄想'],
+            ['超人：鋼鐵英雄', '超人：钢铁之躯'],
+            ['蝙蝠俠對超人：正義曙光', '蝙蝠侠大战超人：正义黎明'],
+            ['正義聯盟', '正义联盟'],
+            ['神力女超人', '神奇女侠'],
+            ['水行俠', '海王'],
+            ['閃電俠', '闪电侠'],
+            ['沙贊', '雷霆沙赞'],
+            ['自殺突擊隊', '自杀小队'],
+            ['黑亞當', '黑亚当'],
+            ['玩命關頭', '速度与激情'],
+            ['刺激1995', '肖申克的救赎'],
+            ['全面啟動', '盗梦空间'],
+            ['星際效應', '星际穿越'],
+            ['敦克爾克大行動', '敦刻尔克'],
+            ['天能', '信条'],
+            ['奧本海默', '奥本海默'],
+            ['記憶拼圖', '记忆碎片'],
+            ['頂尖對決', '致命魔术'],
+            ['沙丘', '沙丘'],
+            ['沙丘：第二部', '沙丘2'],
+            ['銀翼殺手', '银翼杀手'],
+            ['銀翼殺手2049', '银翼杀手2049'],
+            ['異星入境', '降临'],
+            ['怒火邊界', '边境杀手'],
+            ['捍衛任務', '疾速追杀'],
+            ['不可能的任務', '碟中谍'],
+            ['007：生死交戰', '007：无暇赴死'],
+            ['007：空降危機', '007：大破天幕杀机'],
+            ['神鬼奇航', '加勒比海盗'],
+            ['哈利波特', '哈利·波特'],
+            ['怪獸與牠們的產地', '神奇动物在哪里'],
+            ['魔戒', '指环王'],
+            ['哈比人', '霍比特人'],
+            ['阿凡達', '阿凡达'],
+            ['阿凡達：水之道', '阿凡达：水之道'],
+            ['鐵達尼號', '泰坦尼克号'],
+            ['魔鬼終結者', '终结者'],
+            ['異形', '异形'],
+            ['異形：羅穆路斯', '异形：夺命舰'],
+            ['普羅米修斯', '普罗米修斯'],
+            ['侏羅紀公園', '侏罗纪公园'],
+            ['侏羅紀世界', '侏罗纪世界'],
+            ['變形金剛', '变形金刚'],
+            ['大黃蜂', '大黄蜂'],
+            ['哥吉拉', '哥斯拉'],
+            ['哥吉拉與金剛：新帝國', '哥斯拉大战金刚2：帝国崛起'],
+            ['環太平洋', '环太平洋'],
+            ['明日邊界', '明日边缘'],
+            ['捍衛戰士', '壮志凌云'],
+            ['捍衛戰士：獨行俠', '壮志凌云2：独行侠'],
+            ['神鬼戰士', '角斗士'],
+            ['搶救雷恩大兵', '拯救大兵瑞恩'],
+            ['辛德勒的名單', '辛德勒的名单'],
+            ['阿甘正傳', '阿甘正传'],
+            ['楚門的世界', '楚门的世界'],
+            ['海上鋼琴師', '海上钢琴师'],
+            ['美麗人生', '美丽人生'],
+            ['綠色奇蹟', '绿里奇迹'],
+            ['當幸福來敲門', '当幸福来敲门'],
+            ['心靈捕手', '心灵捕手'],
+            ['春風化雨', '死亡诗社'],
+            ['華爾街之狼', '华尔街之狼'],
+            ['神鬼交鋒', '猫鼠游戏'],
+            ['神鬼無間', '无间道风云'],
+            ['隔離島', '禁闭岛'],
+            ['神鬼獵人', '荒野猎人'],
+            ['花月殺手', '花月杀手'],
+            ['計程車司機', '出租车司机'],
+            ['教父', '教父'],
+            ['黑色追緝令', '低俗小说'],
+            ['追殺比爾', '杀死比尔'],
+            ['惡棍特工', '无耻混蛋'],
+            ['決殺令', '被解救的姜戈'],
+            ['八惡人', '八恶人'],
+            ['從前，有個好萊塢', '好莱坞往事'],
+            ['鬥陣俱樂部', '搏击俱乐部'],
+            ['火線追緝令', '七宗罪'],
+            ['控制', '消失的爱人'],
+            ['社群網戰', '社交网络'],
+            ['駭客任務', '黑客帝国'],
+            ['V怪客', 'V字仇杀队'],
+            ['星際大戰', '星球大战'],
+            ['印第安納瓊斯', '夺宝奇兵'],
+            ['回到未來', '回到未来'],
+            ['E.T.外星人', 'E.T.外星人'],
+            ['大白鯊', '大白鲨'],
+            ['鬼店', '闪灵'],
+            ['發條橘子', '发条橙'],
+            ['2001太空漫遊', '2001太空漫游'],
+            ['沉默的羔羊', '沉默的羔羊'],
+            ['刺激驚爆點', '非常嫌疑犯'],
+            ['美麗境界', '美丽心灵'],
+            ['王者之聲：宣戰時刻', '国王的演讲'],
+            ['貧民百萬富翁', '贫民窟的百万富翁'],
+            ['少年PI的奇幻漂流', '少年派的奇幻漂流'],
+            ['斷背山', '断背山'],
+            ['色，戒', '色，戒'],
+            ['臥虎藏龍', '卧虎藏龙'],
+            ['飲食男女', '饮食男女'],
+            ['喜宴', '喜宴'],
+            ['推手', '推手'],
+            ['樂來越愛你', '爱乐之城'],
+            ['進擊的鼓手', '爆裂鼓手'],
+            ['巴比倫', '巴比伦'],
+            ['媽的多重宇宙', '瞬息全宇宙'],
+            ['鯨', '鲸'],
+            ['芭比', '芭比'],
+            ['可憐的東西', '可怜的东西'],
+            ['鋒迴路轉', '利刃出鞘'],
+            ['幸福綠皮書', '绿皮书'],
+            ['波希米亞狂想曲', '波西米亚狂想曲'],
+            ['火箭人', '火箭人'],
+            ['一個巨星的誕生', '一个明星的诞生'],
+            ['真愛每一天', '时空恋旅人'],
+            ['愛在黎明破曉時', '爱在黎明破晓前'],
+            ['愛在日落巴黎時', '爱在日落黄昏时'],
+            ['愛在午夜希臘時', '爱在午夜降临前'],
+            ['王牌冤家', '暖暖内含光'],
+            ['雲端情人', '她'],
+            ['歡迎來到布達佩斯大飯店', '布达佩斯大饭店'],
+            ['超級狐狸先生', '了不起的狐狸爸爸'],
+            ['瘋狂麥斯：憤怒道', '疯狂的麦克斯4：狂暴之路'],
+            ['芙莉歐莎：瘋狂麥斯傳奇篇章', '疯狂的麦克斯：狂暴女神'],
+            ['銀護', '银河护卫队'],
+            ['絕地救援', '火星救援'],
+            ['地心引力', '地心引力'],
+            ['模仿遊戲', '模仿游戏'],
+            ['愛的萬物論', '万物理论'],
+            ['最黑暗的時刻', '至暗时刻'],
+            ['1917', '1917'],
+            ['西線無戰事', '西线无战事'],
+            ['鋼鐵英雄', '血战钢锯岭'],
+            ['美國狙擊手', '美国狙击手'],
+            ['危機倒數', '拆弹部队'],
+            ['亞果出任務', '逃离德黑兰'],
+            ['驚爆焦點', '聚焦'],
+            ['大賣空', '大空头'],
+            ['自由之心', '为奴十二年'],
+            ['月光下的藍色男孩', '月光男孩'],
+            ['水底情深', '水形物语'],
+            ['游牧人生', '无依之地'],
+            ['樂動心旋律', '健听女孩'],
+            ['奧斯卡', '奥斯卡'],
+            ['飢餓遊戲', '饥饿游戏'],
+            ['移動迷宮', '移动迷宫'],
+            ['分歧者', '分歧者'],
+            ['暮光之城', '暮光之城'],
+            ['格雷的五十道陰影', '五十度灰'],
+            ['穿著Prada的惡魔', '穿普拉达的女王'],
+            ['高年級實習生', '实习生'],
+            ['白日夢冒險王', '白日梦想家'],
+            ['一路玩到掛', '遗愿清单'],
+            ['三個傻瓜', '三傻大闹宝莱坞'],
+            ['我和我的冠軍女兒', '摔跤吧！爸爸'],
+            ['隱藏的大明星', '神秘巨星'],
+            ['救救菜英文', '印式英语'],
+            ['逆轉人生', '触不可及'],
+            ['放牛班的春天', '放牛班的春天'],
+            ['艾蜜莉的異想世界', '天使爱美丽'],
+            ['終極追殺令', '这个杀手不太冷'],
+            ['第五元素', '第五元素'],
+            ['露西', '超体'],
+            ['即刻救援', '飓风营救'],
+            ['玩命快遞', '非常人贩'],
+            ['惡靈古堡', '生化危机'],
+            ['沉默之丘', '寂静岭'],
+            ['奪魂鋸', '电锯惊魂'],
+            ['厲陰宅', '招魂'],
+            ['安娜貝爾', '安娜贝尔'],
+            ['鬼修女', '修女'],
+            ['陰兒房', '潜伏'],
+            ['逃出絕命鎮', '逃出绝命镇'],
+            ['我們', '我们'],
+            ['不！', '不'],
+            ['噤界', '寂静之地'],
+            ['宿怨', '遗传厄运'],
+            ['仲夏魘', '仲夏夜惊魂'],
+            ['牠', '小丑回魂'],
+            ['絕命毒師', '绝命毒师'],
+            ['絕命律師', '风骚律师'],
+            ['冰與火之歌：權力遊戲', '权力的游戏'],
+            ['冰與火之歌', '权力的游戏'],
+            ['權力遊戲', '权力的游戏'],
+            ['龍族前傳', '龙之家族'],
+            ['怪奇物語', '怪奇物语'],
+            ['黑鏡', '黑镜'],
+            ['紙房子', '纸钞屋'],
+            ['星期三', '星期三'],
+            ['最後生還者', '最后生还者'],
+            ['核爆家園', '切尔诺贝利'],
+            ['新世紀福爾摩斯', '神探夏洛克'],
+            ['宅男行不行', '生活大爆炸'],
+            ['生活大爆炸', '生活大爆炸'],
+            ['少年謝爾頓', '小谢尔顿'],
+            ['六人行', '老友记'],
+            ['追愛總動員', '老爸老妈的浪漫史'],
+            ['摩登家庭', '摩登家庭'],
+            ['荒唐分局', '神烦警探'],
+            ['辦公室風雲', '办公室'],
+            ['陰屍路', '行尸走肉'],
+            ['越獄風雲', '越狱'],
+            ['24反恐任務', '24小时'],
+            ['LOST檔案', '迷失'],
+            ['雙峰', '双峰'],
+            ['X檔案', 'X档案'],
+            ['超自然檔案', '邪恶力量'],
+            ['吸血鬼日記', '吸血鬼日记'],
+            ['始祖家族', '初代吸血鬼'],
+            ['獵魔士', '猎魔人'],
+            ['巫師', '猎魔人'],
+            ['魔戒：力量之戒', '指环王：力量之戒'],
+            ['時光之輪', '时光之轮'],
+            ['曼達洛人', '曼达洛人'],
+            ['安道爾', '安多'],
+            ['歐比王肯諾比', '欧比旺'],
+            ['亞蘇卡', '阿索卡'],
+            ['洛基', '洛基'],
+            ['汪達幻視', '旺达幻视'],
+            ['獵鷹與酷寒戰士', '猎鹰与冬兵'],
+            ['月光騎士', '月光骑士'],
+            ['鷹眼', '鹰眼'],
+            ['律師女浩克', '女浩克'],
+            ['黑袍糾察隊', '黑袍纠察队'],
+            ['V世代', 'V世代'],
+            ['無敵少俠', '无敌少侠'],
+            ['瑞克和莫蒂', '瑞克和莫蒂'],
+            ['愛x死x機器人', '爱，死亡和机器人'],
+            ['繼承之戰', '继承之战'],
+            ['白蓮花大飯店', '白莲花度假村'],
+            ['大熊餐廳', '熊家餐馆'],
+            ['泰德拉索：錯棚教練趣事多', '足球教练'],
+            ['人生切割術', '人生切割术'],
+            ['末日地堡', '羊毛战记'],
+            ['晨間直播秀', '早间新闻'],
+            ['王冠', '王冠'],
+            ['浴血黑幫', '浴血黑帮'],
+            ['唐頓莊園', '唐顿庄园'],
+            ['柏捷頓家族：名門韻事', '布里奇顿'],
+            ['后翼棄兵', '后翼弃兵'],
+            ['安眠書店', '你'],
+            ['漢尼拔', '汉尼拔'],
+            ['夢魘殺魔', '嗜血法医'],
+            ['破案神探', '心灵猎人'],
+            ['無間警探', '真探'],
+            ['冰血暴', '冰血暴'],
+            ['西方極樂園', '西部世界'],
+            ['異星災變', '异星灾变'],
+            ['基地', '基地'],
+            ['太空無垠', '苍穹浩瀚'],
+            ['碳變', '副本'],
+            ['雨傘學院', '伞学院'],
+            ['睡魔', '睡魔'],
+            ['好預兆', '好兆头'],
+            ['神秘博士', '神秘博士'],
+            ['黑道家族', '黑道家族'],
+            ['火線重案組', '火线'],
+            ['廣告狂人', '广告狂人'],
+            ['紙牌屋', '纸牌屋'],
+            ['反恐危機', '国土安全'],
+            ['使女的故事', '使女的故事'],
+            ['良醫墨非', '良医'],
+            ['怪醫豪斯', '豪斯医生'],
+            ['實習醫生', '实习医生格蕾'],
+            ['急診室的春天', '仁心仁术'],
+            ['無照律師', '金装律师'],
+            ['傲骨賢妻', '傲骨贤妻'],
+            ['傲骨之戰', '傲骨之战'],
+            ['謀殺入門課', '逍遥法外'],
+            ['花邊教主', '绯闻女孩'],
+            ['慾望城市', '欲望都市'],
+            ['艾蜜莉在巴黎', '艾米丽在巴黎'],
+            ['廢柴聯盟', '废柴联盟'],
+            ['良善之地', '善地'],
+            ['魯保羅變裝皇后秀', '鲁保罗变装皇后秀'],
+            ['諾曼第大空降', '兄弟连'],
+            ['太平洋戰爭', '太平洋'],
+            ['空戰群英', '空战群英'],
+            ['幕府將軍', '幕府将军'],
+            ['輻射', '辐射'],
+            ['異塵餘生', '辐射'],
+            ['紳士追殺令', '绅士们'],
+            ['馴鹿寶貝', '驯鹿宝贝'],
+            ['3體', '三体'],
+            ['寄生上流', '寄生虫'],
+            ['屍速列車', '釜山行'],
+            ['屍速列車：感染半島', '釜山行2：半岛'],
+            ['魷魚遊戲', '鱿鱼游戏'],
+            ['黑暗榮耀', '黑暗荣耀'],
+            ['淚之女王', '眼泪女王'],
+            ['愛的迫降', '爱的迫降'],
+            ['孤單又燦爛的神－鬼怪', '孤单又灿烂的神：鬼怪'],
+            ['鬼怪', '孤单又灿烂的神：鬼怪'],
+            ['梨泰院Class', '梨泰院Class'],
+            ['太陽的後裔', '太阳的后裔'],
+            ['來自星星的你', '来自星星的你'],
+            ['繼承者們', '继承者们'],
+            ['藍色海洋的傳說', '蓝色大海的传说'],
+            ['秘密花園', '秘密花园'],
+            ['原來是美男', '原来是美男'],
+            ['咖啡王子1號店', '咖啡王子1号店'],
+            ['宮野蠻王妃', '宫'],
+            ['我叫金三順', '我叫金三顺'],
+            ['大長今', '大长今'],
+            ['請回答1988', '请回答1988'],
+            ['請回答1994', '请回答1994'],
+            ['請回答1997', '请回答1997'],
+            ['機智醫生生活', '机智的医生生活'],
+            ['機智牢房生活', '机智的监狱生活'],
+            ['信號', '信号'],
+            ['秘密森林', '秘密森林'],
+            ['模範計程車', '模范出租车'],
+            ['黑道律師文森佐', '文森佐'],
+            ['財閥家的小兒子', '财阀家的小儿子'],
+            ['非常律師禹英禑', '非常律师禹英禑'],
+            ['二十五，二十一', '二十五，二十一'],
+            ['那年，我們的夏天', '那年，我们的夏天'],
+            ['海岸村恰恰恰', '海岸村恰恰恰'],
+            ['社內相親', '社内相亲'],
+            ['金秘書為何那樣', '金秘书为何那样'],
+            ['舉重妖精金福珠', '举重妖精金福珠'],
+            ['大力女子都奉順', '大力女子都奉顺'],
+            ['德魯納酒店', '德鲁纳酒店'],
+            ['陽光先生', '阳光先生'],
+            ['二十一', '二十五，二十一'],
+            ['我的大叔', '我的大叔'],
+            ['我的出走日記', '我的解放日志'],
+            ['我們的藍調時光', '我们的蓝调'],
+            ['未生', '未生'],
+            ['夫婦的世界', '夫妻的世界'],
+            ['Penthouse上流戰爭', '顶楼'],
+            ['上流戰爭', '顶楼'],
+            ['屍戰朝鮮', '王国'],
+            ['李屍朝鮮', '王国'],
+            ['甜蜜家園', '甜蜜家园'],
+            ['殭屍校園', '僵尸校园'],
+            ['地獄公使', '地狱公使'],
+            ['D.P：逃兵追緝令', 'D.P：逃兵追缉令'],
+            ['以吾之名', '以吾之名'],
+            ['少年法庭', '少年法庭'],
+            ['毒梟聖徒', '苏里南'],
+            ['殺人者的難堪', '杀人者的难堪'],
+            ['京城怪物', '京城怪物'],
+            ['Moving異能', '超异能族'],
+            ['異能', '超异能族'],
+            ['惡鬼', '恶鬼'],
+            ['災後調查日誌', '灾后调查日志'],
+            ['浪漫醫生金師傅', '浪漫医生金师傅'],
+            ['背著善宰跑', '背着善宰跑'],
+            ['和我老公結婚吧', '和我老公结婚吧'],
+            ['與惡魔有約', '与恶魔有约'],
+            ['無人島的Diva', '无人岛的Diva'],
+            ['歡迎來到王之國', '欢迎来到王之国'],
+            ['壞媽媽', '坏妈妈'],
+            ['浪漫速成班', '浪漫速成班'],
+            ['還魂', '还魂'],
+            ['衣袖紅鑲邊', '衣袖红镶边'],
+            ['哲仁王后', '哲仁王后'],
+            ['戀慕', '恋慕'],
+            ['百日的郎君', '百日的郎君'],
+            ['雲畫的月光', '云画的月光'],
+            ['步步驚心：麗', '步步惊心：丽'],
+            ['擁抱太陽的月亮', '拥抱太阳的月亮'],
+            ['奇皇后', '奇皇后'],
+            ['與神同行', '与神同行'],
+            ['與神同行：最終審判', '与神同行2：因与缘'],
+            ['我只是個計程車司機', '出租车司机'],
+            ['1987：黎明到來的那一天', '1987'],
+            ['正義辯護人', '辩护人'],
+            ['熔爐', '熔炉'],
+            ['素媛', '素媛'],
+            ['希望：為愛重生', '素媛'],
+            ['無聲吶喊', '熔炉'],
+            ['下女的誘惑', '小姐'],
+            ['分手的決心', '分手的决心'],
+            ['原罪犯', '老男孩'],
+            ['復仇三部曲', '老男孩'],
+            ['殺人回憶', '杀人回忆'],
+            ['駭人怪物', '汉江怪物'],
+            ['末日列車', '雪国列车'],
+            ['玉子', '玉子'],
+            ['燃燒烈愛', '燃烧'],
+            ['哭聲', '哭声'],
+            ['追擊者', '追击者'],
+            ['黃海追緝', '黄海'],
+            ['大叔', '孤胆特工'],
+            ['闇黑新世界', '新世界'],
+            ['看見魔鬼', '看见恶魔'],
+            ['雞不可失', '极限职业'],
+            ['極限逃生', '极限逃生'],
+            ['白頭山：半島浩劫', '白头山'],
+            ['南山的部長們', '南山的部长们'],
+            ['首爾之春', '首尔之春'],
+            ['破墓', '破墓'],
+            ['犯罪都市', '犯罪都市'],
+            ['魔女首部曲：誕生', '魔女'],
+            ['靜_E', '贞伊'],
+            ['格殺福順', '杀死福顺'],
+            ['芭蕾復仇曲', '芭蕾复仇曲'],
+            ['半澤直樹', '半泽直树'],
+            ['王牌大律師', '胜者即是正义'],
+            ['Legal High', '胜者即是正义'],
+            ['法醫女王', '非自然死亡'],
+            ['MIU404', '机动搜查队404'],
+            ['月薪嬌妻', '逃避虽可耻但有用'],
+            ['逃避雖可恥但有用', '逃避虽可耻但有用'],
+            ['四重奏', '四重奏'],
+            ['大豆田永久子與三個前夫', '大豆田永久子与三个前夫'],
+            ['重啟人生', '重启人生'],
+            ['初戀', 'First Love 初恋'],
+            ['First Love 初戀', 'First Love 初恋'],
+            ['派遣女醫X', 'Doctor-X'],
+            ['派遣女醫', 'Doctor-X'],
+            ['東京大飯店', '东京大饭店'],
+            ['空中急診英雄', '紧急救命'],
+            ['Code Blue', '紧急救命'],
+            ['白色巨塔', '白色巨塔'],
+            ['仁醫', '仁医'],
+            ['交響情人夢', '交响情人梦'],
+            ['求婚大作戰', '求婚大作战'],
+            ['東大特訓班', '龙樱'],
+            ['極道鮮師', '极道鲜师'],
+            ['花樣男子', '流星花园'],
+            ['流星花園', '流星花园'],
+            ['惡作劇之吻', '一吻定情'],
+            ['長假', '悠长假期'],
+            ['戀愛世代', '恋爱世代'],
+            ['Hero', '律政英雄'],
+            ['律政英雄', '律政英雄'],
+            ['破案天才伽利略', '神探伽利略'],
+            ['偵探伽利略', '神探伽利略'],
+            ['解憂雜貨店', '解忧杂货店'],
+            ['告白', '告白'],
+            ['渴望', '渴望'],
+            ['令人討厭的松子的一生', '被嫌弃的松子的一生'],
+            ['小偷家族', '小偷家族'],
+            ['無人知曉的夏日清晨', '无人知晓'],
+            ['海街日記', '海街日记'],
+            ['比海還深', '比海更深'],
+            ['橫山家之味', '步履不停'],
+            ['我的意外爸爸', '如父如子'],
+            ['怪物', '怪物'],
+            ['在車上', '驾驶我的车'],
+            ['偶然與想像', '偶然与想象'],
+            ['花束般的戀愛', '花束般的恋爱'],
+            ['餘命10年', '余命10年'],
+            ['情書', '情书'],
+            ['四月物語', '四月物语'],
+            ['關於莉莉周的一切', '关于莉莉周的一切'],
+            ['燕尾蝶', '燕尾蝶'],
+            ['送行者：禮儀師的樂章', '入殓师'],
+            ['大逃殺', '大逃杀'],
+            ['死亡筆記本', '死亡笔记'],
+            ['寄生獸', '寄生兽'],
+            ['神劍闖江湖', '浪客剑心'],
+            ['王者天下', '王者天下'],
+            ['哥吉拉-1.0', '哥斯拉-1.0'],
+            ['正宗哥吉拉', '新哥斯拉'],
+            ['七夜怪談', '午夜凶铃'],
+            ['咒怨', '咒怨'],
+            ['一屍到底', '摄影机不要停！'],
+            ['孤獨的美食家', '孤独的美食家'],
+            ['深夜食堂', '深夜食堂'],
+            ['昨日的美食', '昨日的美食'],
+            ['舞伎家的料理人', '舞伎家的料理人'],
+            ['如果30歲還是處男，似乎就能成為魔法師', '到了30岁还是处男，似乎会变成魔法师'],
+            ['大叔的愛', '大叔的爱'],
+            ['凪的新生活', '风平浪静的闲暇'],
+            ['輪到你了', '轮到你了'],
+            ['3年A班', '3年A班'],
+            ['勿說是推理', '勿言推理'],
+            ['ミステリと言う勿れ', '勿言推理'],
+            ['VIVANT', 'VIVANT'],
+            ['極度不妥！', '不合适也要有个限度！'],
+            ['地面師', '地面师'],
+            ['相撲聖域', '相扑圣域'],
+            ['全裸監督', '全裸导演'],
+            ['東京卍復仇者', '东京复仇者'],
+            ['城市獵人', '城市猎人'],
+            ['讓子彈飛', '让子弹飞'],
+            ['無間道', '无间道'],
+            ['功夫', '功夫'],
+            ['少林足球', '少林足球'],
+            ['食神', '食神'],
+            ['喜劇之王', '喜剧之王'],
+            ['大話西遊', '大话西游'],
+            ['西遊記第壹佰零壹回之月光寶盒', '大话西游之月光宝盒'],
+            ['西遊記大結局之仙履奇緣', '大话西游之大圣娶亲'],
+            ['唐伯虎點秋香', '唐伯虎点秋香'],
+            ['九品芝麻官', '九品芝麻官'],
+            ['國產凌凌漆', '国产凌凌漆'],
+            ['賭神', '赌神'],
+            ['賭聖', '赌圣'],
+            ['賭俠', '赌侠'],
+            ['英雄本色', '英雄本色'],
+            ['倩女幽魂', '倩女幽魂'],
+            ['霸王別姬', '霸王别姬'],
+            ['活著', '活着'],
+            ['大紅燈籠高高掛', '大红灯笼高高挂'],
+            ['花樣年華', '花样年华'],
+            ['重慶森林', '重庆森林'],
+            ['春光乍洩', '春光乍泄'],
+            ['一代宗師', '一代宗师'],
+            ['葉問', '叶问'],
+            ['寒戰', '寒战'],
+            ['竊聽風雲', '窃听风云'],
+            ['門徒', '门徒'],
+            ['掃毒', '扫毒'],
+            ['拆彈專家', '拆弹专家'],
+            ['怒火', '怒火·重案'],
+            ['九龍城寨之圍城', '九龙城寨之围城'],
+            ['周處除三害', '周处除三害'],
+            ['關於我和鬼變成家人的那件事', '关于我和鬼变成家人的那件事'],
+            ['想見你', '想见你'],
+            ['華燈初上', '华灯初上'],
+            ['我們與惡的距離', '我们与恶的距离'],
+            ['俗女養成記', '俗女养成记'],
+            ['茶金', '茶金'],
+            ['一把青', '一把青'],
+            ['火神的眼淚', '火神的眼泪'],
+            ['八尺門的辯護人', '八尺门的辩护人'],
+            ['不夠善良的我們', '不够善良的我们'],
+            ['影后', '影后'],
+            ['我的少女時代', '我的少女时代'],
+            ['那些年，我們一起追的女孩', '那些年，我们一起追的女孩'],
+            ['海角七號', '海角七号'],
+            ['賽德克·巴萊', '赛德克·巴莱'],
+            ['陽光普照', '阳光普照'],
+            ['大佛普拉斯', '大佛普拉斯'],
+            ['同學麥娜絲', '同学麦娜丝'],
+            ['血觀音', '血观音'],
+            ['當男人戀愛時', '当男人恋爱时'],
+            ['咒', '咒'],
+            ['紅衣小女孩', '红衣小女孩'],
+            ['返校', '返校'],
+            ['悲情城市', '悲情城市'],
+            ['牯嶺街少年殺人事件', '牯岭街少年杀人事件'],
+            ['一一', '一一'],
+            ['甄嬛傳', '后宫·甄嬛传'],
+            ['如懿傳', '如懿传'],
+            ['延禧攻略', '延禧攻略'],
+            ['琅琊榜', '琅琊榜'],
+            ['偽裝者', '伪装者'],
+            ['慶餘年', '庆余年'],
+            ['贅婿', '赘婿'],
+            ['雪中悍刀行', '雪中悍刀行'],
+            ['三體', '三体'],
+            ['繁花', '繁花'],
+            ['漫長的季節', '漫长的季节'],
+            ['隱秘的角落', '隐秘的角落'],
+            ['沉默的真相', '沉默的真相'],
+            ['白夜追兇', '白夜追凶'],
+            ['狂飆', '狂飙'],
+            ['開端', '开端'],
+            ['去有風的地方', '去有风的地方'],
+            ['以家人之名', '以家人之名'],
+            ['偷偷藏不住', '偷偷藏不住'],
+            ['當我飛奔向你', '当我飞奔向你'],
+            ['蒼蘭訣', '苍兰诀'],
+            ['長相思', '长相思'],
+            ['墨雨雲間', '墨雨云间'],
+            ['玫瑰的故事', '玫瑰的故事'],
+            ['與鳳行', '与凤行'],
+            ['蓮花樓', '莲花楼'],
+            ['永夜星河', '永夜星河'],
+            ['珠簾玉幕', '珠帘玉幕'],
+            ['九重紫', '九重紫'],
+            ['大奉打更人', '大奉打更人'],
+            ['國色芳華', '国色芳华'],
+            ['難哄', '难哄']
+        ];
+
+        function resolveAliasKeywords(rawInput) {
+            const trimmed = (rawInput || '').trim();
+            if (!trimmed) return [];
+            const normInput = trimmed.toLowerCase().replace(/[\s：:·\-_]/g, '');
+            const aliases = new Set();
+
+            TW_CN_TITLE_ALIASES.forEach(([tw, cn]) => {
+                const normTw = tw.toLowerCase().replace(/[\s：:·\-_]/g, '');
+                const normCn = cn.toLowerCase().replace(/[\s：:·\-_]/g, '');
+                if (normInput === normTw || normTw.includes(normInput) || normInput.includes(normTw)) {
+                    aliases.add(cn);
+                }
+                if (normInput === normCn || normCn.includes(normInput) || normInput.includes(normCn)) {
+                    aliases.add(tw);
+                }
+            });
+
+            return Array.from(aliases);
+        }
+        let lastSkipTime = 0;
+        let controlsHideTimer = null;
+        let videoBrightness = 1.0;
+
+        // ==========================================
+        // 安全音量管理 (0% ~ 100%，不超過 100% 避免破音失真)
+        // ==========================================
+        let uiVolumeLevel = 1.0;
+        let previousVolumeLevel = 1.0;
+        let isAppMuted = false;
+
+        let currentVod = null;
+        let currentEpName = '';
+        let currentStreamUrl = '';
+        let isShowingFavList = false;
+        let currentLoadedClasses = [];
+
+        let localPresetSites = [];
+
+        // ==========================================
+        // 授權金鑰 + 單一裝置綁定 + 認證請求封裝
+        // ==========================================
+        let currentAccessKey = localStorage.getItem('tvbox_access_key') || '';
+        let activePlaybackSiteId = ''; // 當前正在播放這部劇的來源 ID（與下方瀏覽用 site-select 徹底分離）
+        let allKnownSitesMap = new Map(); // siteId -> { id, name, type }
+        let isVerticalFullscreen = false;
+
+        function getOrCreateDeviceId() {
+            let did = localStorage.getItem('tvbox_device_id');
+            if (!did) {
+                did = 'dev_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 12);
+                localStorage.setItem('tvbox_device_id', did);
+            }
+            return did;
+        }
+
+        function showAuthGate(errorMessage = '') {
+            const gate = document.getElementById('auth-gate');
+            const errEl = document.getElementById('auth-err-msg');
+            if (video && !video.paused) { try { video.pause(); } catch(e) {} }
+            if (isFullscreenActive()) exitAllFullscreen();
+            if (errEl) errEl.textContent = errorMessage || '';
+            if (gate) gate.classList.remove('hidden');
+        }
+
+        function hideAuthGate() {
+            const gate = document.getElementById('auth-gate');
+            if (gate) gate.classList.add('hidden');
+        }
+
+        function updateAuthPillUI(authData) {
+            const pill = document.getElementById('auth-status-pill');
+            const logoutBtn = document.getElementById('btn-logout-key');
+            if (!pill) return;
+            pill.style.display = 'inline-block';
+            if (logoutBtn) logoutBtn.style.display = 'inline-block';
+            if (authData.type === 'permanent' || !authData.expiresAt) {
+                pill.textContent = '🔑 永久授權';
+            } else {
+                const remainDays = Math.max(0, Math.ceil((authData.expiresAt - Date.now()) / (24 * 60 * 60 * 1000)));
+                pill.textContent = `🔑 剩餘 ${remainDays} 天`;
+            }
+        }
+
+        function logoutAccessKey() {
+            if (!confirm('確定要登出目前的金鑰嗎？')) return;
+            currentAccessKey = '';
+            localStorage.removeItem('tvbox_access_key');
+            document.getElementById('access-key-input').value = '';
+            document.getElementById('auth-status-pill').style.display = 'none';
+            document.getElementById('btn-logout-key').style.display = 'none';
+            showAuthGate('已登出，請輸入通行金鑰');
+        }
+
+        async function authFetch(url, options = {}) {
+            const headers = {
+                ...(options.headers || {}),
+                'x-access-key': currentAccessKey,
+                'x-device-id': getOrCreateDeviceId()
+            };
+            const res = await fetch(url, { ...options, headers });
+            if (res.status === 401 || res.status === 403) {
+                let errMsg = '授權已失效，請重新驗證金鑰';
+                try {
+                    const errJson = await res.clone().json();
+                    if (errJson && errJson.error) errMsg = errJson.error;
+                } catch (e) {}
+                showAuthGate(errMsg);
+                throw new Error(errMsg);
+            }
+            return res;
+        }
+
+        async function verifyAndEnter(keyToTry, isSilentInit = false) {
+            const cleanKey = (keyToTry || '').trim().toUpperCase();
+            if (!cleanKey) {
+                if (!isSilentInit) showAuthGate('請輸入通行金鑰');
+                return false;
+            }
+            const btn = document.getElementById('auth-submit-btn');
+            if (btn) { btn.disabled = true; btn.textContent = '驗證中...'; }
+
+            try {
+                const res = await fetch('/api/auth/verify', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ key: cleanKey, deviceId: getOrCreateDeviceId() })
+                });
+                const data = await res.json();
+                if (btn) { btn.disabled = false; btn.textContent = '驗證並進入'; }
+
+                if (!res.ok || !data.ok) {
+                    showAuthGate(data.error || '驗證失敗');
+                    return false;
+                }
+
+                currentAccessKey = data.key;
+                localStorage.setItem('tvbox_access_key', currentAccessKey);
+                updateAuthPillUI(data);
+                hideAuthGate();
+                await loadHiddenSourcesFromServer(isSilentInit);
+                return true;
+            } catch (err) {
+                if (btn) { btn.disabled = false; btn.textContent = '驗證並進入'; }
+                showAuthGate('無法連線至伺服器，請稍後再試');
+                return false;
+            }
+        }
+
+        function submitAccessKey() {
+            const input = document.getElementById('access-key-input');
+            verifyAndEnter(input ? input.value : '', false);
+        }
+
+        function updateActiveSourceBadge(siteId) {
+            const badge = document.getElementById('active-source-badge');
+            if (!badge) return;
+            const name = getSiteNameById(siteId);
+            if (name) {
+                badge.textContent = `📡 播放源：${name}`;
+                badge.style.display = 'inline-block';
+            } else {
+                badge.style.display = 'none';
+            }
+        }
+
+        let ocrWorker = null;
+        let isOcrProcessing = false;
+        let isMobileMode = false;
+        let isPseudoFullscreen = false;
+        let savedScrollY = 0;
+
+        let converter = null;
+        if (window.OpenCC) {
+            converter = OpenCC.Converter({ from: 'tw', to: 'cn' });
+        }
+
+        function isIOSDevice() {
+            const ua = navigator.userAgent || '';
+            return /iPad|iPhone|iPod|CriOS|FxiOS|EdgiOS/.test(ua) ||
+                   (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        }
+
+        function setMasterVolume(level, muteState = null) {
+            uiVolumeLevel = Math.max(0, Math.min(1.0, level));
+            if (muteState !== null) {
+                isAppMuted = muteState;
+            } else {
+                isAppMuted = (uiVolumeLevel <= 0.005);
+            }
+
+            const effectiveVol = isAppMuted ? 0 : uiVolumeLevel;
+            try {
+                video.muted = isAppMuted;
+                video.volume = effectiveVol;
+            } catch (e) {}
+
+            updateVolumeUI();
+        }
+
+        function getEffectiveLevel() {
+            return isAppMuted ? 0 : uiVolumeLevel;
+        }
+
+        // ==========================================
+        // 語音搜尋功能（支援手機版與電腦版一鍵語音輸入）
+        // ==========================================
+        let speechRecognition = null;
+        let isVoiceListening = false;
+
+        function cleanupVoiceRecognizer(forceAbort = false) {
+            isVoiceListening = false;
+            voiceSearchBtn.classList.remove('listening');
+            voiceSearchBtn.textContent = '🎤';
+            document.getElementById('search-input').placeholder = '繁簡皆可或點擊語音...';
+            if (speechRecognition) {
+                const rec = speechRecognition;
+                speechRecognition = null;
+                try {
+                    rec.onresult = null;
+                    rec.onerror = null;
+                    rec.onend = null;
+                    if (forceAbort && rec.abort) {
+                        rec.abort();
+                    } else if (rec.stop) {
+                        rec.stop();
+                    }
+                } catch (e) {}
+            }
+        }
+
+        function startVoiceSearch() {
+            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRecognition) {
+                alert('您目前的瀏覽器不支援網頁語音辨識，建議使用手機鍵盤上的麥克風圖示進行語音輸入。');
+                return;
+            }
+
+            if (isVoiceListening || speechRecognition) {
+                cleanupVoiceRecognizer(true);
+                return;
+            }
+
+            try {
+                speechRecognition = new SpeechRecognition();
+                speechRecognition.lang = 'zh-TW';
+                speechRecognition.continuous = false;
+                speechRecognition.interimResults = false;
+                speechRecognition.maxAlternatives = 1;
+
+                speechRecognition.onstart = () => {
+                    isVoiceListening = true;
+                    voiceSearchBtn.classList.add('listening');
+                    voiceSearchBtn.textContent = '⏹';
+                    document.getElementById('search-input').placeholder = '請說出想看的片名...';
+                };
+
+                speechRecognition.onresult = (event) => {
+                    const transcript = (event.results && event.results[0] && event.results[0][0] && event.results[0][0].transcript) || '';
+                    const cleaned = transcript.replace(/[。，！？、.!?,]/g, '').trim();
+                    // 取得語音文字後立即強制 abort 並釋放實體，讓 iPhone 立刻結束麥克風與音訊錄製狀態
+                    cleanupVoiceRecognizer(true);
+                    if (cleaned) {
+                        document.getElementById('search-input').value = cleaned;
+                        toggleClearSearchBtn();
+                        doSearch();
+                    }
+                };
+
+                speechRecognition.onerror = (event) => {
+                    console.warn('語音辨識錯誤:', event.error);
+                    cleanupVoiceRecognizer(true);
+                    if (event.error === 'not-allowed') {
+                        alert('請允許瀏覽器使用麥克風權限，才能使用語音搜尋。');
+                    }
+                };
+
+                speechRecognition.onend = () => {
+                    cleanupVoiceRecognizer(false);
+                };
+
+                speechRecognition.start();
+            } catch (err) {
+                cleanupVoiceRecognizer(true);
+            }
+        }
+
+        // ==========================================
+        // 電腦版 / 手機版切換管理
+        // ==========================================
+        function applyDeviceMode(mobile) {
+            isMobileMode = mobile;
+            if (mobile) {
+                document.body.classList.add('mobile-mode');
+                modeSwitchBtn.textContent = '💻 切換電腦版';
+            } else {
+                if (isFullscreenActive()) exitAllFullscreen();
+                document.body.classList.remove('mobile-mode');
+                modeSwitchBtn.textContent = '📱 切換手機版';
+                videoBrightness = 1.0;
+                video.style.filter = 'brightness(1)';
+            }
+            localStorage.setItem('tvbox_device_mode', mobile ? 'mobile' : 'desktop');
+        }
+
+        function toggleDeviceMode() {
+            applyDeviceMode(!isMobileMode);
+        }
+
+        (function initDeviceMode() {
+            const saved = localStorage.getItem('tvbox_device_mode');
+            if (saved === 'mobile') {
+                applyDeviceMode(true);
+            } else if (saved === 'desktop') {
+                applyDeviceMode(false);
+            } else {
+                applyDeviceMode(window.innerWidth < 900 || isIOSDevice());
+            }
+        })();
+
+        // ==========================================
+        // OCR 文字辨識引擎初始化
+        // ==========================================
+        async function initOcr() {
+            try {
+                ocrWorker = await Tesseract.createWorker('chi_sim+eng');
+                console.log('✅ OCR 文字辨識引擎載入完成！');
+            } catch (e) {
+                console.warn('OCR 初始化延遲:', e);
+            }
+        }
+        initOcr();
+
+        function updatePlayingTitle(text) {
+            const titleEl = document.getElementById('playing-title');
+            if (titleEl) titleEl.textContent = text;
+            if (fsPlayingTitle) fsPlayingTitle.textContent = text;
+        }
+
+        function togglePlayPause() {
+            if (video.paused) {
+                video.play().then(() => { playBtn.textContent = '❚❚'; }).catch(() => {});
+            } else {
+                video.pause();
+                playBtn.textContent = '▶';
+            }
+        }
+        playBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            togglePlayPause();
+        });
+
+        function applySliderColor(level) {
+            const barPct = Math.round(level * 100);
+            volumeSlider.style.background = `linear-gradient(to right, #e50914 0%, #e50914 ${barPct}%, #555 ${barPct}%, #555 100%)`;
+        }
+
+        function updateVolumeUI() {
+            const currentLvl = getEffectiveLevel();
+            volumeSlider.value = currentLvl;
+            applySliderColor(currentLvl);
+
+            const displayPct = Math.round(currentLvl * 100);
+            if (volumePctLabel) {
+                volumePctLabel.textContent = `${displayPct}%`;
+            }
+
+            if (currentLvl === 0 || isAppMuted) {
+                muteBtn.textContent = '🔇';
+            } else if (currentLvl < 0.5) {
+                muteBtn.textContent = '🔉';
+            } else {
+                muteBtn.textContent = '🔊';
+            }
+        }
+
+        volumeSlider.addEventListener('input', (e) => {
+            e.stopPropagation();
+            let val = parseFloat(e.target.value);
+            if (val <= 0.02) val = 0;
+            if (val >= 0.98) val = 1.0;
+            setMasterVolume(val, val === 0);
+        });
+
+        muteBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (isAppMuted || uiVolumeLevel === 0) {
+                const restore = (previousVolumeLevel > 0.05) ? previousVolumeLevel : 1.0;
+                setMasterVolume(restore, false);
+            } else {
+                previousVolumeLevel = uiVolumeLevel;
+                setMasterVolume(uiVolumeLevel, true);
+            }
+        });
+
+        applySliderColor(1.0);
+
+        // ==========================================
+        // 全螢幕系統
+        // ==========================================
+        function isFullscreenActive() {
+            return !!(document.fullscreenElement || document.webkitFullscreenElement || isPseudoFullscreen);
+        }
+
+        function isPortraitViewport() {
+            return window.innerHeight > window.innerWidth;
+        }
+
+        function isRotatedPortraitPseudoFs() {
+            return isPseudoFullscreen &&
+                   playerBox.classList.contains('auto-rotate-landscape') &&
+                   isPortraitViewport();
+        }
+
+        async function lockLandscapeOrientation() {
+            if (!isMobileMode) return;
+            try {
+                if (screen.orientation && screen.orientation.lock) {
+                    await screen.orientation.lock('landscape');
+                }
+            } catch (err) {}
+        }
+
+        function unlockOrientation() {
+            try {
+                if (screen.orientation && screen.orientation.unlock) {
+                    screen.orientation.unlock();
+                }
+            } catch (err) {}
+        }
+
+        async function lockPortraitOrientation() {
+            if (!isMobileMode) return;
+            try {
+                if (screen.orientation && screen.orientation.lock) {
+                    await screen.orientation.lock('portrait');
+                }
+            } catch (err) {}
+        }
+
+        function enterPseudoFullscreen(rotateWhenPortrait = true, verticalMode = false) {
+            isPseudoFullscreen = true;
+            isVerticalFullscreen = !!verticalMode;
+            savedScrollY = window.scrollY || 0;
+            document.body.classList.add('lock-scroll');
+            playerBox.classList.add('pseudo-fullscreen');
+            if (verticalMode) {
+                playerBox.classList.remove('auto-rotate-landscape');
+                playerBox.classList.add('vertical-fullscreen');
+                if (vfsBtn) vfsBtn.textContent = '🗗 退出直式';
+                fsBtn.textContent = '⛶ 全螢幕';
+                lockPortraitOrientation();
+            } else {
+                playerBox.classList.remove('vertical-fullscreen');
+                if (rotateWhenPortrait) {
+                    playerBox.classList.add('auto-rotate-landscape');
+                }
+                fsBtn.textContent = '🗗 縮小';
+                if (vfsBtn) vfsBtn.textContent = '📱 直式';
+            }
+            setTimeout(() => { window.scrollTo(0, 1); }, 60);
+            resetControlsTimer();
+        }
+
+        function exitPseudoFullscreen() {
+            isPseudoFullscreen = false;
+            isVerticalFullscreen = false;
+            playerBox.classList.remove('pseudo-fullscreen', 'auto-rotate-landscape', 'vertical-fullscreen');
+            document.body.classList.remove('lock-scroll');
+            window.scrollTo(0, savedScrollY);
+            fsBtn.textContent = '⛶ 全螢幕';
+            if (vfsBtn) vfsBtn.textContent = '📱 直式';
+        }
+
+        function exitAllFullscreen() {
+            isVerticalFullscreen = false;
+            playerBox.classList.remove('vertical-fullscreen');
+            if (document.fullscreenElement) {
+                document.exitFullscreen().catch(() => {});
+            } else if (document.webkitFullscreenElement) {
+                document.webkitExitFullscreen();
+            }
+            if (isPseudoFullscreen) {
+                exitPseudoFullscreen();
+            }
+            unlockOrientation();
+            fsBtn.textContent = '⛶ 全螢幕';
+            if (vfsBtn) vfsBtn.textContent = '📱 直式';
+        }
+
+        window.addEventListener('resize', () => {
+            if (isPseudoFullscreen) {
+                setTimeout(() => { window.scrollTo(0, 1); }, 80);
+            }
+        });
+        window.addEventListener('orientationchange', () => {
+            if (isPseudoFullscreen) {
+                setTimeout(() => { window.scrollTo(0, 1); }, 120);
+            }
+        });
+
+        function onNativeFullscreenChange() {
+            const isNativeFull = !!(document.fullscreenElement || document.webkitFullscreenElement);
+            if (isNativeFull) {
+                if (isVerticalFullscreen) {
+                    playerBox.classList.add('vertical-fullscreen');
+                    if (vfsBtn) vfsBtn.textContent = '🗗 退出直式';
+                    fsBtn.textContent = '⛶ 全螢幕';
+                    lockPortraitOrientation();
+                } else {
+                    playerBox.classList.remove('vertical-fullscreen');
+                    fsBtn.textContent = '🗗 縮小';
+                    if (vfsBtn) vfsBtn.textContent = '📱 直式';
+                    lockLandscapeOrientation();
+                }
+                resetControlsTimer();
+            } else if (!isPseudoFullscreen) {
+                isVerticalFullscreen = false;
+                playerBox.classList.remove('vertical-fullscreen');
+                fsBtn.textContent = '⛶ 全螢幕';
+                if (vfsBtn) vfsBtn.textContent = '📱 直式';
+                unlockOrientation();
+            }
+        }
+        document.addEventListener('fullscreenchange', onNativeFullscreenChange);
+        document.addEventListener('webkitfullscreenchange', onNativeFullscreenChange);
+
+        async function toggleFullscreen() {
+            if (isFullscreenActive()) {
+                exitAllFullscreen();
+                return;
+            }
+
+            if (isIOSDevice() || (!playerBox.requestFullscreen && !playerBox.webkitRequestFullscreen)) {
+                enterPseudoFullscreen(isMobileMode);
+                return;
+            }
+
+            try {
+                if (playerBox.requestFullscreen) {
+                    await playerBox.requestFullscreen();
+                } else if (playerBox.webkitRequestFullscreen) {
+                    playerBox.webkitRequestFullscreen();
+                }
+            } catch (err) {
+                enterPseudoFullscreen(isMobileMode);
+            }
+        }
+
+        async function toggleVerticalFullscreen() {
+            if (isFullscreenActive() && isVerticalFullscreen) {
+                exitAllFullscreen();
+                return;
+            }
+            if (isFullscreenActive() && !isVerticalFullscreen) {
+                exitAllFullscreen();
+            }
+
+            isVerticalFullscreen = true;
+            playerBox.classList.add('vertical-fullscreen');
+
+            // 手機端（iOS / Android）優先使用不旋轉的直式偽全螢幕，確保不會被強制橫屏且手勢與控制列最穩
+            if (isMobileMode || isIOSDevice() || (!playerBox.requestFullscreen && !playerBox.webkitRequestFullscreen)) {
+                enterPseudoFullscreen(false, true);
+                return;
+            }
+
+            // 電腦端走原生全螢幕 + 黑底 9:16 滿高置中
+            try {
+                if (playerBox.requestFullscreen) {
+                    await playerBox.requestFullscreen();
+                } else if (playerBox.webkitRequestFullscreen) {
+                    playerBox.webkitRequestFullscreen();
+                }
+            } catch (err) {
+                enterPseudoFullscreen(false, true);
+            }
+        }
+
+        fsBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            isVerticalFullscreen = false;
+            playerBox.classList.remove('vertical-fullscreen');
+            toggleFullscreen();
+        });
+
+        if (vfsBtn) {
+            vfsBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                toggleVerticalFullscreen();
+            });
+        }
+
+        // 自動偵測直式短劇（高度 > 寬度），亮燈提示「直式全螢幕」按鈕
+        video.addEventListener('loadedmetadata', () => {
+            if (vfsBtn) {
+                if (video.videoHeight && video.videoWidth && video.videoHeight > video.videoWidth) {
+                    vfsBtn.classList.add('is-vertical-hint');
+                } else {
+                    vfsBtn.classList.remove('is-vertical-hint');
+                }
+            }
+        });
+
+        function resetControlsTimer() {
+            customControls.classList.add('show');
+            if (videoTopBar) videoTopBar.classList.add('show');
+            playerBox.classList.remove('hide-cursor');
+            clearTimeout(controlsHideTimer);
+
+            controlsHideTimer = setTimeout(() => {
+                if (!video.paused) {
+                    customControls.classList.remove('show');
+                    if (videoTopBar) videoTopBar.classList.remove('show');
+                    playerBox.classList.add('hide-cursor');
+                }
+            }, 3200);
+        }
+
+        playerBox.addEventListener('mousemove', resetControlsTimer);
+        playerBox.addEventListener('mousedown', resetControlsTimer);
+        playerBox.addEventListener('mouseleave', () => {
+            if (!video.paused) {
+                customControls.classList.remove('show');
+                if (videoTopBar) videoTopBar.classList.remove('show');
+                playerBox.classList.add('hide-cursor');
+            }
+        });
+
+        // ==========================================
+        // 手機版全方位觸控手勢引擎（保持原設計不變）
+        // - 雙擊左/右：倒退 10 秒 / 快轉 10 秒
+        // - 左側上下滑動：調整亮度增加 / 減少
+        // - 右側上下滑動：調整音量增加 / 減少 (0% ~ 100%)
+        // - 左右水平滑動：控制進度條增加 / 減少
+        // ==========================================
+        let touchStartX = 0;
+        let touchStartY = 0;
+        let touchStartTime = 0;
+        let touchGestureType = null; // 'brightness' | 'volume' | 'seek' | null
+        let initialGestureVal = 0;
+        let targetSeekTime = 0;
+        let osdHideTimer = null;
+        let lastTapTime = 0;
+        let singleTapTimer = null;
+
+        function showGestureOsd(label, barPercent, subText = '', showBar = true) {
+            gestureOsdText.textContent = label;
+            if (subText) {
+                gestureOsdSub.textContent = subText;
+                gestureOsdSub.style.display = 'block';
+            } else {
+                gestureOsdSub.style.display = 'none';
+            }
+
+            if (showBar) {
+                gestureOsdBar.style.display = 'block';
+                gestureOsdFill.style.width = `${Math.max(0, Math.min(100, barPercent))}%`;
+            } else {
+                gestureOsdBar.style.display = 'none';
+            }
+
+            gestureOsd.classList.add('show');
+            clearTimeout(osdHideTimer);
+            osdHideTimer = setTimeout(() => {
+                gestureOsd.classList.remove('show');
+            }, 950);
+        }
+
+        function getNormalizedTouchCoords(touch) {
+            const rect = playerBox.getBoundingClientRect();
+            const rawX = touch.clientX - rect.left;
+            const rawY = touch.clientY - rect.top;
+
+            if (isRotatedPortraitPseudoFs()) {
+                return {
+                    x: rawY,
+                    y: rect.width - rawX,
+                    width: rect.height,
+                    height: rect.width
+                };
+            }
+            return {
+                x: rawX,
+                y: rawY,
+                width: rect.width,
+                height: rect.height
+            };
+        }
+
+        playerBox.addEventListener('touchstart', (e) => {
+            if (!isMobileMode || e.touches.length !== 1) return;
+            if (e.target.closest('.custom-controls') || e.target.closest('.video-top-bar') || e.target.closest('.player-loading-overlay')) {
+                return;
+            }
+
+            const coords = getNormalizedTouchCoords(e.touches[0]);
+            touchStartX = coords.x;
+            touchStartY = coords.y;
+            touchStartTime = Date.now();
+            touchGestureType = null;
+        }, { passive: false });
+
+        playerBox.addEventListener('touchmove', (e) => {
+            if (!isMobileMode || e.touches.length !== 1) return;
+            if (e.target.closest('.custom-controls') || e.target.closest('.video-top-bar') || e.target.closest('.player-loading-overlay')) {
+                return;
+            }
+
+            e.preventDefault();
+
+            const coords = getNormalizedTouchCoords(e.touches[0]);
+            const deltaX = coords.x - touchStartX;
+            const deltaY = coords.y - touchStartY;
+
+            if (!touchGestureType && (Math.abs(deltaX) > 10 || Math.abs(deltaY) > 10)) {
+                if (Math.abs(deltaY) >= Math.abs(deltaX)) {
+                    const isLeftHalf = touchStartX < (coords.width / 2);
+                    if (isLeftHalf) {
+                        touchGestureType = 'brightness';
+                        initialGestureVal = videoBrightness;
+                    } else {
+                        touchGestureType = 'volume';
+                        initialGestureVal = getEffectiveLevel(); // 0.0 ~ 1.0
+                    }
+                } else {
+                    if (video.duration && !isNaN(video.duration)) {
+                        touchGestureType = 'seek';
+                        initialGestureVal = video.currentTime;
+                        targetSeekTime = video.currentTime;
+                    }
+                }
+            }
+
+            if (touchGestureType === 'brightness') {
+                const change = (-deltaY / coords.height) * 1.15;
+                videoBrightness = Math.max(0.2, Math.min(1.3, initialGestureVal + change));
+                video.style.filter = `brightness(${videoBrightness.toFixed(2)})`;
+                const pct = Math.round(((videoBrightness - 0.2) / 1.1) * 100);
+                showGestureOsd(`☀️ 亮度 ${pct}%`, pct);
+            } else if (touchGestureType === 'volume') {
+                const change = (-deltaY / coords.height) * 1.0;
+                const newLvl = Math.max(0, Math.min(1.0, initialGestureVal + change));
+                setMasterVolume(newLvl, newLvl <= 0.005);
+
+                const displayPct = Math.round(newLvl * 100);
+                const icon = displayPct === 0 ? '🔇' : '🔊';
+                showGestureOsd(`${icon} 音量 ${displayPct}%`, displayPct, '', true);
+            } else if (touchGestureType === 'seek' && video.duration) {
+                const spanSeconds = Math.max(90, Math.min(300, video.duration * 0.35));
+                const seekDelta = (deltaX / coords.width) * spanSeconds;
+                targetSeekTime = Math.max(0, Math.min(video.duration, initialGestureVal + seekDelta));
+
+                const diff = Math.round(targetSeekTime - initialGestureVal);
+                const diffStr = diff >= 0 ? `+${diff}秒` : `${diff}秒`;
+                const pct = (targetSeekTime / video.duration) * 100;
+                showGestureOsd(
+                    `${diff >= 0 ? '⏩' : '⏪'} ${formatTime(targetSeekTime)} / ${formatTime(video.duration)}`,
+                    pct,
+                    diffStr,
+                    true
+                );
+            }
+        }, { passive: false });
+
+        playerBox.addEventListener('touchend', (e) => {
+            if (!isMobileMode) return;
+            if (e.target.closest('.custom-controls') || e.target.closest('.video-top-bar') || e.target.closest('.player-loading-overlay')) {
+                return;
+            }
+
+            if (touchGestureType) {
+                if (touchGestureType === 'seek' && video.duration) {
+                    video.currentTime = targetSeekTime;
+                }
+                touchGestureType = null;
+                return;
+            }
+
+            const touchDuration = Date.now() - touchStartTime;
+            if (touchDuration > 320) return;
+
+            e.preventDefault();
+            const now = Date.now();
+            const rect = playerBox.getBoundingClientRect();
+            const visualWidth = isRotatedPortraitPseudoFs() ? rect.height : rect.width;
+            const isLeftSide = touchStartX < (visualWidth / 2);
+
+            if (now - lastTapTime < 280) {
+                clearTimeout(singleTapTimer);
+                lastTapTime = 0;
+                if (isLeftSide) {
+                    seekVideo(-10);
+                    showRipple(rippleLeft);
+                } else {
+                    seekVideo(10);
+                    showRipple(rippleRight);
+                }
+            } else {
+                lastTapTime = now;
+                singleTapTimer = setTimeout(() => {
+                    lastTapTime = 0;
+                    if (isFullscreenActive()) {
+                        if (customControls.classList.contains('show')) {
+                            customControls.classList.remove('show');
+                            if (videoTopBar) videoTopBar.classList.remove('show');
+                        } else {
+                            resetControlsTimer();
+                        }
+                    } else {
+                        togglePlayPause();
+                    }
+                }, 280);
+            }
+        });
+
+        // 電腦版滑鼠單擊播放/暫停、雙擊左/右快進快退
+        let clickTimer = null;
+        let clickCount = 0;
+
+        video.addEventListener('click', (e) => {
+            if (isMobileMode) return;
+            clickCount++;
+            const rect = video.getBoundingClientRect();
+            const clickX = e.clientX - rect.left;
+            const isLeftSide = clickX < (rect.width / 2);
+
+            if (clickCount === 1) {
+                clickTimer = setTimeout(() => {
+                    clickCount = 0;
+                    togglePlayPause();
+                }, 260);
+            } else if (clickCount >= 2) {
+                clearTimeout(clickTimer);
+                clickTimer = null;
+                clickCount = 0;
+
+                if (isLeftSide) {
+                    seekVideo(-10);
+                    showRipple(rippleLeft);
+                } else {
+                    seekVideo(10);
+                    showRipple(rippleRight);
+                }
+            }
+        });
+
+        // ==========================================
+        // 時間格式化與進度條控制
+        // ==========================================
+        function formatTime(s) {
+            if (isNaN(s)) return '00:00';
+            const hrs = Math.floor(s / 3600);
+            const m = Math.floor((s % 3600) / 60);
+            const sec = Math.floor(s % 60);
+            if (hrs > 0) {
+                return `${hrs}:${m.toString().padStart(2, '0')}:${sec.toString().padStart(2, '0')}`;
+            }
+            return `${m.toString().padStart(2, '0')}:${sec.toString().padStart(2, '0')}`;
+        }
+
+        function formatProgressChinese(seconds, epName = '') {
+            const s = Math.floor(seconds || 0);
+            const hrs = Math.floor(s / 3600);
+            const mins = Math.floor((s % 3600) / 60);
+            const secs = s % 60;
+
+            let timeStr = '';
+            if (hrs > 0) {
+                timeStr = `${hrs}小時${mins}分${secs}秒`;
+            } else {
+                timeStr = `${mins}分${secs}秒`;
+            }
+
+            if (epName && epName.trim() !== '') {
+                return `${epName} ${timeStr}`;
+            }
+            return timeStr;
+        }
+
+        let lastAutoSaveTime = 0;
+        video.addEventListener('timeupdate', () => {
+            if (!video.duration) return;
+            const pct = (video.currentTime / video.duration) * 100;
+            progressFill.style.width = `${pct}%`;
+            timeDisplay.textContent = `${formatTime(video.currentTime)} / ${formatTime(video.duration)}`;
+
+            const now = Date.now();
+            if (now - lastAutoSaveTime > 3000 && currentVod && video.currentTime > 1) {
+                lastAutoSaveTime = now;
+                syncCurrentProgress(video.currentTime);
+            }
+
+            const opEd = getCurrentOpEd();
+            if (opEd && opEd.edTail > 0 && video.duration > 0 && !isTriggeringNext && !video.paused) {
+                const remain = video.duration - video.currentTime;
+                if (remain <= opEd.edTail && video.currentTime > (opEd.op || 30) + 10) {
+                    isTriggeringNext = true;
+                    playNextEpisode('片尾倒數完畢');
+                }
+            }
+        });
+
+        video.addEventListener('pause', () => {
+            if (currentVod && video.currentTime > 1) {
+                syncCurrentProgress(video.currentTime);
+            }
+        });
+
+        video.addEventListener('ended', () => {
+            if (!isTriggeringNext) {
+                playNextEpisode('本集播放結束');
+            }
+        });
+
+        function handleSeekEvent(touchOrMouse) {
+            const rect = progressWrap.getBoundingClientRect();
+            let pos = 0;
+            if (isRotatedPortraitPseudoFs()) {
+                pos = (touchOrMouse.clientY - rect.top) / rect.height;
+            } else {
+                pos = (touchOrMouse.clientX - rect.left) / rect.width;
+            }
+            if (pos < 0) pos = 0;
+            if (pos > 1) pos = 1;
+            if (video.duration) {
+                video.currentTime = pos * video.duration;
+            }
+        }
+
+        progressWrap.addEventListener('click', (e) => {
+            e.stopPropagation();
+            handleSeekEvent(e);
+        });
+
+        progressWrap.addEventListener('touchstart', (e) => {
+            e.stopPropagation();
+            if (e.touches && e.touches[0]) {
+                handleSeekEvent(e.touches[0]);
+            }
+        }, { passive: true });
+
+        progressWrap.addEventListener('touchmove', (e) => {
+            e.stopPropagation();
+            if (e.touches && e.touches[0]) {
+                handleSeekEvent(e.touches[0]);
+            }
+        }, { passive: true });
+
+        function seekVideo(seconds) {
+            if (!video || !video.duration) return;
+            let targetTime = video.currentTime + seconds;
+            if (targetTime < 0) targetTime = 0;
+            if (targetTime > video.duration) targetTime = video.duration;
+            video.currentTime = targetTime;
+        }
+
+        function showRipple(el) {
+            el.classList.add('active');
+            setTimeout(() => { el.classList.remove('active'); }, 450);
+        }
+
+        // ==========================================
+        // 澳門新葡京娛樂城 廣告文字偵測 (統一快進 26 秒)
+        // ==========================================
+        function triggerAdSkip(detectedText = '') {
+            const now = Date.now();
+            if (now - lastSkipTime < 3500) return;
+            lastSkipTime = now;
+
+            console.log(`%c[精準命中] 識別到廣告文字:「${detectedText}」，立即快進 26 秒！`, 'color:#00ff00; font-size:14px; font-weight:bold;');
+            let target = video.currentTime + 26;
+            if (video.duration && target > video.duration) target = video.duration;
+            video.currentTime = target;
+
+            skipToast.textContent = `⚡ 識別到「澳門新葡京」，已自動跳過 26 秒`;
+            skipToast.style.display = 'block';
+            setTimeout(() => { skipToast.style.display = 'none'; }, 2500);
+        }
+
+        setInterval(async () => {
+            if (!aiAdSkipChk.checked || video.paused || video.ended || !video.duration || isOcrProcessing) return;
+
+            const now = Date.now();
+            if (now - lastSkipTime < 3500) return;
+
+            try {
+                const vw = video.videoWidth || 640;
+                const vh = video.videoHeight || 360;
+
+                const cropX = vw * 0.28;
+                const cropY = vh * 0.26;
+                const cropW = vw * 0.44;
+                const cropH = vh * 0.32;
+
+                ocrCtx.drawImage(video, cropX, cropY, cropW, cropH, 0, 0, 280, 100);
+
+                const imgData = ocrCtx.getImageData(0, 0, 280, 100);
+                const d = imgData.data;
+                for (let i = 0; i < d.length; i += 4) {
+                    const r = d[i], g = d[i+1];
+                    if (r > 170 && g > 130) {
+                        d[i] = 255; d[i+1] = 255; d[i+2] = 255;
+                    } else {
+                        d[i] = 0; d[i+1] = 0; d[i+2] = 0;
+                    }
+                }
+                ocrCtx.putImageData(imgData, 0, 0);
+
+                if (ocrWorker) {
+                    isOcrProcessing = true;
+                    const res = await ocrWorker.recognize(ocrCanvas);
+                    isOcrProcessing = false;
+                    const text = res.data.text.replace(/\s+/g, '');
+
+                    const hasAoMen = text.includes('澳门') || text.includes('澳門');
+                    const hasXinPuJing = text.includes('新葡京');
+                    const isAoMenXinPuJing = hasAoMen && hasXinPuJing;
+
+                    const extraKeywords = ['701701', '288588', '娱乐城', '娛樂城', '发财', '發財', '澳门新', '澳門新'];
+                    const hasExtraMatch = extraKeywords.some(kw => text.includes(kw));
+
+                    if (isAoMenXinPuJing || hasExtraMatch) {
+                        triggerAdSkip(text);
+                    }
+                }
+            } catch (err) {
+                isOcrProcessing = false;
+            }
+        }, 800);
+
+        // ==========================================
+        // 電腦版鍵盤快捷鍵
+        // ==========================================
+        window.addEventListener('keydown', (e) => {
+            if (document.activeElement === document.getElementById('search-input')) return;
+
+            if (e.key === 'ArrowLeft') {
+                e.preventDefault();
+                seekVideo(-10);
+                showRipple(rippleLeft);
+            } else if (e.key === 'ArrowRight') {
+                e.preventDefault();
+                seekVideo(10);
+                showRipple(rippleRight);
+            } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                const next = Math.min(1.0, Math.round((getEffectiveLevel() + 0.1) * 10) / 10);
+                setMasterVolume(next, false);
+                resetControlsTimer();
+            } else if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                const next = Math.max(0, Math.round((getEffectiveLevel() - 0.1) * 10) / 10);
+                setMasterVolume(next, next === 0);
+                resetControlsTimer();
+            } else if (e.key.toLowerCase() === 'm') {
+                e.preventDefault();
+                muteBtn.click();
+                resetControlsTimer();
+            } else if (e.key.toLowerCase() === 'f') {
+                e.preventDefault();
+                toggleFullscreen();
+            } else if (e.key === 'Escape' && isPseudoFullscreen) {
+                e.preventDefault();
+                exitPseudoFullscreen();
+            } else if (e.key === ' ') {
+                e.preventDefault();
+                togglePlayPause();
+            }
+        });
+
+        // ==========================================
+        // 觀看紀錄與收藏管理
+        // ==========================================
+        function syncCurrentProgress(currentTime) {
+            if (!currentVod || !currentVod.vod_name) return;
+
+            let favs = getFavorites();
+            let favIdx = favs.findIndex(f => f.vod_name === currentVod.vod_name);
+            if (favIdx !== -1) {
+                favs[favIdx].last_ep_name = currentEpName;
+                favs[favIdx].last_playback_time = currentTime;
+                favs[favIdx].last_update = Date.now();
+                localStorage.setItem('tvbox_favorites', JSON.stringify(favs));
+            }
+
+            let hist = getWatchHistory();
+            let histIdx = hist.findIndex(h => h.vod_name === currentVod.vod_name);
+            if (histIdx !== -1) {
+                hist[histIdx].ep_name = currentEpName;
+                hist[histIdx].playback_time = currentTime;
+                hist[histIdx].time = Date.now();
+                localStorage.setItem('tvbox_history', JSON.stringify(hist));
+            }
+        }
+
+        function getWatchHistory() {
+            try { return JSON.parse(localStorage.getItem('tvbox_history') || '[]'); } catch (e) { return []; }
+        }
+
+        function getSiteNameById(siteId) {
+            if (!siteId) return '';
+            const known = allKnownSitesMap.get(siteId);
+            if (known && known.name) return known.name.replace(/\s*\(直鏈\)/g, '').trim();
+            const localMatch = (localPresetSites || []).find(s => s && s.id === siteId);
+            if (localMatch && localMatch.name) return localMatch.name.replace(/\s*\(直鏈\)/g, '').trim();
+            const sel = document.getElementById('site-select');
+            if (sel) {
+                const opt = Array.from(sel.options).find(o => o.value === siteId);
+                if (opt) return opt.textContent.replace(/\s*\(爬蟲\)/g, '').trim();
+            }
+            return '';
+        }
+
+        function saveWatchHistory(vod, epName, streamUrl, playbackTime = 0, explicitSiteId = '') {
+            if (!vod || !vod.vod_name) return;
+            let list = getWatchHistory();
+            list = list.filter(item => item.vod_name !== vod.vod_name);
+            const useSiteId = explicitSiteId || activePlaybackSiteId || document.getElementById('site-select').value;
+
+            list.unshift({
+                vod_id: vod.vod_id,
+                vod_name: vod.vod_name,
+                vod_pic: vod.vod_pic,
+                vod_play_url: vod.vod_play_url,
+                ep_name: epName,
+                stream_url: streamUrl,
+                playback_time: playbackTime,
+                site_id: useSiteId,
+                site_name: getSiteNameById(useSiteId),
+                time: Date.now()
+            });
+
+            if (list.length > 25) list = list.slice(0, 25);
+            localStorage.setItem('tvbox_history', JSON.stringify(list));
+            renderHistoryUI();
+        }
+
+        function renderHistoryUI() {
+            const historySec = document.getElementById('history-section');
+            const historyScroll = document.getElementById('history-scroll');
+            const list = getWatchHistory();
+
+            if (list.length === 0) {
+                historySec.style.display = 'none';
+                return;
+            }
+
+            historySec.style.display = 'block';
+            historyScroll.innerHTML = '';
+
+            list.forEach((item, idx) => {
+                const card = document.createElement('div');
+                card.className = 'history-card';
+                const progressText = formatProgressChinese(item.playback_time || 0, item.ep_name);
+                const sourceLabel = item.site_name || getSiteNameById(item.site_id);
+                const sourceBadgeHtml = sourceLabel ? `<span class="history-source-tag" title="來源：${sourceLabel}">${sourceLabel}</span>` : '';
+
+                card.innerHTML = `
+                    ${sourceBadgeHtml}
+                    <button class="history-del-btn" title="刪除此紀錄" onclick="deleteHistoryItem(event, ${idx})">✕</button>
+                    <div class="history-thumb-wrap">
+                        <img class="history-thumb" src="${item.vod_pic || ''}" onerror="this.src='https://placehold.co/185x105?text=No+Cover'" />
+                        <span class="history-ep-tag" title="${progressText}">${progressText}</span>
+                    </div>
+                    <div class="history-info">
+                        <div class="history-name" title="${item.vod_name}">${item.vod_name}</div>
+                    </div>
+                `;
+
+                card.onclick = () => {
+                    renderEpisodes(item, item.ep_name, item.playback_time || 0, false, item.site_id || '');
+                };
+
+                historyScroll.appendChild(card);
+            });
+        }
+
+        function deleteHistoryItem(event, index) {
+            event.stopPropagation();
+            let list = getWatchHistory();
+            list.splice(index, 1);
+            localStorage.setItem('tvbox_history', JSON.stringify(list));
+            renderHistoryUI();
+        }
+
+        function clearAllHistory() {
+            if (!confirm('確定要清空所有觀看紀錄嗎？')) return;
+            localStorage.removeItem('tvbox_history');
+            renderHistoryUI();
+        }
+
+        function getFavorites() {
+            try { return JSON.parse(localStorage.getItem('tvbox_favorites') || '[]'); } catch (e) { return []; }
+        }
+
+        function isFavorite(vodName) {
+            return getFavorites().some(item => item.vod_name === vodName);
+        }
+
+        function updateFavCountBadge() {
+            const list = getFavorites();
+            favCountSpan.textContent = list.length;
+        }
+
+        function removeFavoriteByName(event, vodName) {
+            event.stopPropagation();
+            let list = getFavorites();
+            list = list.filter(item => item.vod_name !== vodName);
+            localStorage.setItem('tvbox_favorites', JSON.stringify(list));
+
+            updateFavCountBadge();
+            updateFavBtnUI();
+
+            if (isShowingFavList) {
+                renderFavoritesGrid();
+            }
+        }
+
+        function toggleCurrentFavorite() {
+            if (!currentVod) return;
+            let list = getFavorites();
+            const exists = list.some(item => item.vod_name === currentVod.vod_name);
+
+            if (exists) {
+                list = list.filter(item => item.vod_name !== currentVod.vod_name);
+            } else {
+                list.unshift({
+                    vod_id: currentVod.vod_id,
+                    vod_name: currentVod.vod_name,
+                    vod_pic: currentVod.vod_pic,
+                    vod_remarks: currentVod.vod_remarks,
+                    vod_play_url: currentVod.vod_play_url,
+                    site_id: activePlaybackSiteId || document.getElementById('site-select').value,
+                    last_ep_name: currentEpName,
+                    last_playback_time: video.currentTime || 0,
+                    last_update: Date.now()
+                });
+            }
+
+            localStorage.setItem('tvbox_favorites', JSON.stringify(list));
+            updateFavBtnUI();
+            updateFavCountBadge();
+
+            if (isShowingFavList) {
+                renderFavoritesGrid();
+            }
+        }
+
+        function updateFavBtnUI() {
+            if (!currentVod) {
+                favToggleBtn.style.display = 'none';
+                if (btnSwitchSource) btnSwitchSource.style.display = 'none';
+                return;
+            }
+            favToggleBtn.style.display = 'inline-flex';
+            if (btnSwitchSource) btnSwitchSource.style.display = 'inline-flex';
+            if (isFavorite(currentVod.vod_name)) {
+                favToggleBtn.textContent = '★ 已在最愛';
+                favToggleBtn.classList.add('active');
+            } else {
+                favToggleBtn.textContent = '☆ 加入最愛';
+                favToggleBtn.classList.remove('active');
+            }
+        }
+
+        function showFavoritesTab(btn) {
+            isShowingFavList = true;
+            document.querySelectorAll('.cat-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            renderFavoritesGrid();
+        }
+
+        function renderFavoritesGrid() {
+            const grid = document.getElementById('movie-grid');
+            const list = getFavorites();
+            document.getElementById('pagination').style.display = 'none';
+
+            if (list.length === 0) {
+                grid.innerHTML = '<div style="color:#aaa; padding: 25px; text-align:center; grid-column: 1 / -1;">目前尚無任何收藏影片！<br>在觀看影片時點選「選集列表」旁邊的「☆ 加入最愛」即可收藏。</div>';
+                return;
+            }
+
+            grid.innerHTML = '';
+            list.forEach(vod => {
+                const card = document.createElement('div');
+                card.className = 'movie-card';
+
+                let progressTagHtml = '';
+                if (vod.last_playback_time || vod.last_ep_name) {
+                    const tagText = formatProgressChinese(vod.last_playback_time || 0, vod.last_ep_name);
+                    progressTagHtml = `<div class="card-progress-tag">${tagText}</div>`;
+                }
+
+                card.innerHTML = `
+                    <div class="card-star-btn" title="點擊取消收藏" onclick="removeFavoriteByName(event, '${vod.vod_name.replace(/'/g, "\'")}')">★</div>
+                    <div class="movie-note">${vod.vod_remarks || '已收藏'}</div>
+                    <img src="${vod.vod_pic || ''}" onerror="this.src='https://placehold.co/140x195?text=No+Cover'" />
+                    ${progressTagHtml}
+                    <div class="movie-name" title="${vod.vod_name}">${vod.vod_name}</div>
+                `;
+
+                card.onclick = () => {
+                    renderEpisodes(vod, vod.last_ep_name || '', vod.last_playback_time || 0, false, vod.site_id || '');
+                };
+                grid.appendChild(card);
+            });
+        }
+
+        // ==========================================
+        // 分類與設定檔解析
+        // ==========================================
+        function renderCategoryButtons(classes) {
+            if (!Array.isArray(classes) || classes.length === 0) return;
+            currentLoadedClasses = classes;
+
+            const container = document.getElementById('site-dynamic-categories');
+            container.innerHTML = '';
+
+            const seen = new Set();
+            classes.forEach(c => {
+                if (!c.type_name || seen.has(c.type_name)) return;
+                seen.add(c.type_name);
+
+                const btn = document.createElement('button');
+                btn.className = `cat-btn ${currentTypeId == c.type_id && !isShowingFavList ? 'active' : ''}`;
+                btn.textContent = c.type_name;
+                btn.onclick = () => changeCategory(c.type_id, btn);
+                container.appendChild(btn);
+            });
+        }
+
+        async function fetchSiteCategories(siteId) {
+            try {
+                const res = await authFetch(`/api/cms/list?siteId=${encodeURIComponent(siteId)}&ac=list`);
+                const data = await res.json();
+                if (data.class && Array.isArray(data.class) && data.class.length > 0) {
+                    renderCategoryButtons(data.class);
+                }
+            } catch (e) {
+                console.log('無法直接拉取分類清單，改由影片資料提煉');
+            }
+        }
+
+
+        // ==========================================
+        // 方案一：Wikidata 全球開源資料庫即時抓取兩岸譯名（附本機快取與 1.5 秒超時保護）
+        // ==========================================
+        function getWikidataAliasCache() {
+            try { return JSON.parse(localStorage.getItem('tvbox_wikidata_aliases') || '{}'); } catch (e) { return {}; }
+        }
+
+        function saveWikidataAliasCache(cacheObj) {
+            try {
+                const keys = Object.keys(cacheObj);
+                if (keys.length > 300) {
+                    delete cacheObj[keys[0]];
+                }
+                localStorage.setItem('tvbox_wikidata_aliases', JSON.stringify(cacheObj));
+            } catch (e) {}
+        }
+
+        async function fetchWikidataAliases(rawTitle) {
+            const queryText = (rawTitle || '').trim();
+            if (!queryText || queryText.length < 2) return [];
+
+            // 1. 先檢查本機 Wikidata 快取（0 毫秒秒回）
+            const cache = getWikidataAliasCache();
+            if (Array.isArray(cache[queryText])) {
+                return cache[queryText];
+            }
+
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 1600);
+
+            try {
+                // 2. 向 Wikidata 公開 API 搜尋條目 Q 碼（支援跨域 origin=*，不消耗後端流量）
+                const searchUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(queryText)}&language=zh-tw&uselang=zh-tw&type=item&limit=3&format=json&origin=*`;
+                const sRes = await fetch(searchUrl, { signal: controller.signal });
+                const sData = await sRes.json();
+                const items = sData.search || [];
+                if (items.length === 0) {
+                    clearTimeout(timer);
+                    return [];
+                }
+
+                // 優先挑選描述中包含電影、電視、動畫、漫畫、劇集等影視關鍵字的 Q 碼
+                const mediaRegex = /電影|电影|電視|电视|動畫|动画|劇集|剧集|影集|漫畫|漫画|film|series|anime|drama|television/i;
+                const sortedItems = [...items].sort((a, b) => {
+                    const aScore = mediaRegex.test(a.description || '') ? 1 : 0;
+                    const bScore = mediaRegex.test(b.description || '') ? 1 : 0;
+                    return bScore - aScore;
+                });
+
+                const targetQids = sortedItems.slice(0, 2).map(it => it.id).join('|');
+
+                // 3. 取得該 Q 碼的中國大陸簡體名稱（zh-cn）與別名（aliases）
+                const entityUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(targetQids)}&props=labels|aliases&languages=zh-cn|zh-hans|zh-tw|zh-hk&format=json&origin=*`;
+                const eRes = await fetch(entityUrl, { signal: controller.signal });
+                const eData = await eRes.json();
+                clearTimeout(timer);
+
+                const foundAliases = new Set();
+                const entities = eData.entities || {};
+                Object.values(entities).forEach(ent => {
+                    if (ent.labels) {
+                        ['zh-cn', 'zh-hans', 'zh-tw', 'zh-hk'].forEach(lang => {
+                            if (ent.labels[lang] && ent.labels[lang].value) {
+                                foundAliases.add(ent.labels[lang].value.trim());
+                            }
+                        });
+                    }
+                    if (ent.aliases) {
+                        ['zh-cn', 'zh-hans'].forEach(lang => {
+                            if (Array.isArray(ent.aliases[lang])) {
+                                ent.aliases[lang].slice(0, 2).forEach(a => {
+                                    if (a && a.value && a.value.length <= 24) {
+                                        foundAliases.add(a.value.trim());
+                                    }
+                                });
+                            }
+                        });
+                    }
+                });
+
+                const resultList = Array.from(foundAliases).filter(v => v && v !== queryText);
+                cache[queryText] = resultList;
+                saveWikidataAliasCache(cache);
+                return resultList;
+            } catch (err) {
+                clearTimeout(timer);
+                return [];
+            }
+        }
+
+        function changeCategory(typeId, btn) {
+            isShowingFavList = false;
+            document.querySelectorAll('.cat-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            currentTypeId = typeId;
+            currentSearchWord = '';
+            currentRawSearchWord = '';
+            currentPage = 1;
+            totalPages = 0;
+            isLastPageReached = false;
+            fetchVideos();
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            renderHistoryUI();
+            updateFavCountBadge();
+            if (currentAccessKey) {
+                document.getElementById('access-key-input').value = currentAccessKey;
+                verifyAndEnter(currentAccessKey, true);
+            } else {
+                showAuthGate('');
+            }
+        });
+
+        async function loadHiddenSourcesFromServer(isAutoInit = false) {
+            const lineSelect = document.getElementById('line-select');
+            try {
+                const res = await authFetch('/api/sources');
+                const data = await res.json();
+                lineSelect.innerHTML = '';
+
+                localPresetSites = Array.isArray(data.directSites) ? data.directSites : [];
+                localPresetSites.forEach(s => allKnownSitesMap.set(s.id, s));
+
+                const lines = Array.isArray(data.lines) ? data.lines : [];
+
+                if (localPresetSites.length === 0 && lines.length === 0) {
+                    lineSelect.innerHTML = '<option value="">管理員尚未匯入訊號源</option>';
+                    document.getElementById('movie-grid').innerHTML = '<div style="color:#aaa; padding:20px;">管理員尚未於後台匯入隱藏訊號源，請聯繫管理員。</div>';
+                    return;
+                }
+
+                if (localPresetSites.length > 0) {
+                    const optLocal = document.createElement('option');
+                    optLocal.value = 'local_preset';
+                    optLocal.textContent = `🌟 雲端隱藏直鏈 (精選${localPresetSites.length}站)`;
+                    lineSelect.appendChild(optLocal);
+                }
+
+                let defaultIndex = 0;
+                lines.forEach((item, idx) => {
+                    const opt = document.createElement('option');
+                    opt.value = item.id;
+                    opt.textContent = item.name;
+                    lineSelect.appendChild(opt);
+                });
+
+                // 預設優先選取雲端隱藏直鏈（最穩最快），若無直鏈才選第一條遠端線路
+                lineSelect.selectedIndex = defaultIndex;
+                await parseSelectedLine(isAutoInit);
+            } catch (err) {
+                if (!isAutoInit) console.error('載入隱藏訊號源失敗:', err);
+            }
+        }
+
+        async function parseSelectedLine(isAutoInit = false) {
+            const lineId = document.getElementById('line-select').value;
+            const siteSelect = document.getElementById('site-select');
+            if (!lineId) return;
+
+            if (lineId === 'local_preset') {
+                renderSites(localPresetSites);
+                return;
+            }
+
+            siteSelect.innerHTML = '<option>解析站點中...</option>';
+
+            try {
+                const res = await authFetch(`/api/fetch-config?lineId=${encodeURIComponent(lineId)}`);
+                const data = await res.json();
+
+                let remoteValidSites = (data.sites || []).filter(s => s && s.id);
+                let mergedSites = [...remoteValidSites];
+                const existingIds = new Set(mergedSites.map(s => s.id));
+                (localPresetSites || []).forEach(localSite => {
+                    if (localSite && localSite.id && !existingIds.has(localSite.id)) {
+                        mergedSites.push(localSite);
+                        existingIds.add(localSite.id);
+                    }
+                });
+
+                if (data.errorMsg && !isAutoInit && mergedSites.length === 0) {
+                    alert(`【線路提示】${data.errorMsg}`);
+                }
+
+                renderSites(mergedSites);
+            } catch (err) {
+                if (localPresetSites.length > 0) {
+                    renderSites(localPresetSites);
+                } else {
+                    siteSelect.innerHTML = `<option value="">解析錯誤: ${err.message}</option>`;
+                }
+            }
+        }
+
+        function renderSites(sites) {
+            const siteSelect = document.getElementById('site-select');
+            const validSites = (sites || []).filter(s => s && s.id);
+
+            siteSelect.innerHTML = '';
+            if (validSites.length === 0) {
+                siteSelect.innerHTML = '<option value="">該線路無可用站點</option>';
+                return;
+            }
+
+            let defaultSiteIndex = 0;
+            validSites.forEach((s, idx) => {
+                allKnownSitesMap.set(s.id, s);
+                const opt = document.createElement('option');
+                opt.value = s.id;
+                opt.textContent = `${s.name} ${s.type === 3 ? '(爬蟲)' : ''}`;
+                if (s.name && s.name.includes('非凡')) {
+                    defaultSiteIndex = idx;
+                }
+                siteSelect.appendChild(opt);
+            });
+
+            siteSelect.selectedIndex = defaultSiteIndex;
+            onSiteChange();
+        }
+
+        function onSiteChange() {
+            currentPage = 1;
+            totalPages = 0;
+            isLastPageReached = false;
+            currentTypeId = '';
+            currentSearchWord = '';
+            currentRawSearchWord = '';
+            isShowingFavList = false;
+            currentLoadedClasses = [];
+
+            document.getElementById('site-dynamic-categories').innerHTML = '';
+
+            document.querySelectorAll('.cat-btn').forEach(b => b.classList.remove('active'));
+            const allBtn = document.getElementById('btn-cat-all');
+            if (allBtn) allBtn.classList.add('active');
+
+            const api = document.getElementById('site-select').value;
+            if (api) {
+                fetchSiteCategories(api);
+            }
+
+            document.getElementById('search-input').value = '';
+            toggleClearSearchBtn();
+            fetchVideos();
+        }
+
+        function toggleClearSearchBtn() {
+            const input = document.getElementById('search-input');
+            const btn = document.getElementById('clear-search-btn');
+            if (input && btn) {
+                if (input.value.trim().length > 0) {
+                    btn.classList.add('visible');
+                } else {
+                    btn.classList.remove('visible');
+                }
+            }
+        }
+
+        function clearSearchInput() {
+            const input = document.getElementById('search-input');
+            if (!input) return;
+            input.value = '';
+            toggleClearSearchBtn();
+            input.focus();
+            if (currentSearchWord || currentRawSearchWord) {
+                currentSearchWord = '';
+                currentRawSearchWord = '';
+                currentPage = 1;
+                totalPages = 0;
+                isLastPageReached = false;
+                fetchVideos(false);
+            }
+        }
+
+        async function doSearch() {
+            let rawWord = document.getElementById('search-input').value.trim();
+            if (!rawWord) return alert('請輸入搜尋關鍵字');
+
+            // 手機版搜尋時自動收起虛擬鍵盤，避免鍵盤遮擋下方搜尋結果
+            document.getElementById('search-input').blur();
+
+            currentRawSearchWord = rawWord;
+            if (converter) {
+                currentSearchWord = await converter(rawWord);
+            } else {
+                currentSearchWord = rawWord;
+            }
+
+            isShowingFavList = false;
+            currentTypeId = '';
+            currentPage = 1;
+            totalPages = 0;
+            isLastPageReached = false;
+            await fetchVideos(true);
+        }
+
+        function updatePaginationUI() {
+            const pagEl = document.getElementById('pagination');
+            const firstBtn = document.getElementById('btn-first-page');
+            const prevBtn = document.getElementById('btn-prev-page');
+            const nextBtn = document.getElementById('btn-next-page');
+            const indicator = document.getElementById('page-indicator');
+            const endHint = document.getElementById('page-end-hint');
+
+            if (!pagEl) return;
+            pagEl.style.display = 'flex';
+
+            if (firstBtn) firstBtn.style.display = (currentPage > 1) ? 'inline-block' : 'none';
+            if (prevBtn) prevBtn.disabled = (currentPage <= 1);
+
+            const reachedEnd = isLastPageReached || (totalPages > 0 && currentPage >= totalPages);
+            if (nextBtn) nextBtn.disabled = reachedEnd;
+
+            if (indicator) {
+                indicator.textContent = (totalPages > 0)
+                    ? `第 ${currentPage} / ${totalPages} 頁`
+                    : `第 ${currentPage} 頁`;
+            }
+            if (endHint) {
+                if (reachedEnd) {
+                    endHint.classList.add('show');
+                } else {
+                    endHint.classList.remove('show');
+                }
+            }
+        }
+
+        function goToFirstPage() {
+            if (currentPage <= 1) return;
+            currentPage = 1;
+            isLastPageReached = false;
+            fetchVideos(false, true);
+            const targetEl = document.getElementById('category-row') || document.getElementById('movie-grid');
+            if (targetEl) targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+
+        function changePage(delta) {
+            if (delta < 0 && currentPage <= 1) return;
+            if (delta > 0 && (isLastPageReached || (totalPages > 0 && currentPage >= totalPages))) return;
+
+            const prevPage = currentPage;
+            currentPage += delta;
+            if (delta < 0) isLastPageReached = false;
+
+            fetchVideos(false, true, prevPage);
+            const targetEl = document.getElementById('category-row') || document.getElementById('movie-grid');
+            if (targetEl) targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+
+        async function fetchVideos(scrollToResults = false, isPageTurn = false, fallbackPage = 1) {
+            const api = document.getElementById('site-select').value;
+            if (!api) return;
+
+            const grid = document.getElementById('movie-grid');
+            const prevGridHtml = grid.innerHTML;
+            const prevPaginationDisplay = document.getElementById('pagination').style.display;
+
+            // 翻頁時保留原畫面並呈現微半透明載入感，避免畫面閃白；切換分類或新搜尋才顯示載入文字
+            if (isPageTurn && currentPage > 1) {
+                grid.style.opacity = '0.55';
+            } else {
+                grid.style.opacity = '1';
+                grid.innerHTML = '<div style="color:#aaa;">正在載入片庫中...</div>';
+            }
+
+            const fetchCmsPage = async (keyword) => {
+                let q = `siteId=${encodeURIComponent(api)}&pg=${currentPage}`;
+                if (currentTypeId) q += `&t=${encodeURIComponent(currentTypeId)}`;
+                if (keyword) q += `&wd=${encodeURIComponent(keyword)}`;
+                const r = await authFetch(`/api/cms/list?${q}`);
+                return await r.json();
+            };
+
+            const normalizeSearchFilterStr = (s) => (s || '').toLowerCase().replace(/[\s\-_：:（）()【】\[\]·.!！?？。，,]/g, '');
+
+            const filterAndRankSearchResults = async (rawList, targetKeywords) => {
+                if (!Array.isArray(rawList) || rawList.length === 0) return [];
+                const normTargets = [];
+                for (const kw of targetKeywords) {
+                    const conv = converter ? await converter(kw) : kw;
+                    const n1 = normalizeSearchFilterStr(kw);
+                    const n2 = normalizeSearchFilterStr(conv);
+                    if (n1 && !normTargets.includes(n1)) normTargets.push(n1);
+                    if (n2 && !normTargets.includes(n2)) normTargets.push(n2);
+                }
+                if (normTargets.length === 0) return rawList;
+
+                const scored = [];
+                for (const vod of rawList) {
+                    const rawTitle = vod.vod_name || '';
+                    const convTitle = converter ? await converter(rawTitle) : rawTitle;
+                    const nTitle1 = normalizeSearchFilterStr(rawTitle);
+                    const nTitle2 = normalizeSearchFilterStr(convTitle);
+
+                    let matchScore = 0;
+                    for (const t of normTargets) {
+                        if (!t) continue;
+                        if (nTitle1 === t || nTitle2 === t) {
+                            matchScore = Math.max(matchScore, 100); // 完全一致
+                        } else if (nTitle1.startsWith(t) || nTitle2.startsWith(t)) {
+                            matchScore = Math.max(matchScore, 80);  // 以目標片名開頭（例如「速度与激情1」~「速度与激情10」）
+                        } else if (t.length >= 2 && (nTitle1.includes(t) || nTitle2.includes(t))) {
+                            matchScore = Math.max(matchScore, 50);  // 片名完整包含目標片名
+                        }
+                    }
+
+                    if (matchScore > 0) {
+                        scored.push({ vod, matchScore });
+                    }
+                }
+
+                // 若嚴格片名過濾後有結果，則淘汰所有無關雜訊並按精準度＋系列集數順序排列
+                if (scored.length > 0) {
+                    scored.sort((a, b) => {
+                        if (b.matchScore !== a.matchScore) return b.matchScore - a.matchScore;
+                        return (a.vod.vod_name || '').localeCompare((b.vod.vod_name || ''), 'zh-CN', { numeric: true });
+                    });
+                    return scored.map(s => s.vod);
+                }
+
+                // 安全保底：僅當資源站片名完全不匹配時才保留原結果，避免畫面空白
+                return rawList;
+            };
+
+            try {
+                let data = { list: [] };
+                let list = [];
+
+                if (currentSearchWord) {
+                    const rawInput = currentRawSearchWord || currentSearchWord;
+                    let aliasList = resolveAliasKeywords(rawInput);
+
+                    if (aliasList.length === 0) {
+                        const onlineAliases = await fetchWikidataAliases(rawInput);
+                        if (onlineAliases.length > 0) {
+                            aliasList = onlineAliases;
+                        }
+                    }
+
+                    const aliasKeywords = [];
+                    for (const alias of aliasList) {
+                        const convAlias = converter ? await converter(alias) : alias;
+                        if (convAlias && !aliasKeywords.includes(convAlias)) {
+                            aliasKeywords.push(convAlias);
+                        }
+                    }
+
+                    // 規則 1：若命中台陸譯名對照（如「玩命關頭」->「速度与激情」），直接優先用大陸譯名查詢，避免用台灣譯名向資源站撈出拆字雜訊
+                    if (aliasKeywords.length > 0) {
+                        const primaryAlias = aliasKeywords[0];
+                        data = await fetchCmsPage(primaryAlias);
+                        list = data.list || [];
+
+                        // 若首選別名沒結果或有多個正式譯名，補查其餘別名
+                        if (aliasKeywords.length > 1) {
+                            const extraAliasRes = await Promise.all(aliasKeywords.slice(1, 3).map(kw => fetchCmsPage(kw).catch(() => ({ list: [] }))));
+                            const seenIds = new Set(list.map(v => `${v.vod_id}_${v.vod_name}`));
+                            extraAliasRes.forEach(resData => {
+                                (resData.list || []).forEach(v => {
+                                    const key = `${v.vod_id}_${v.vod_name}`;
+                                    if (!seenIds.has(key)) {
+                                        list.push(v);
+                                        seenIds.add(key);
+                                    }
+                                });
+                            });
+                        }
+
+                        // 若別名完全查無資料，才退回用原始關鍵字查詢
+                        if (list.length === 0 && primaryAlias !== currentSearchWord) {
+                            data = await fetchCmsPage(currentSearchWord);
+                            list = data.list || [];
+                        }
+                    } else {
+                        data = await fetchCmsPage(currentSearchWord);
+                        list = data.list || [];
+                    }
+
+                    // 規則 2 & 3：執行片名前綴與核心詞精準過濾＋系列排序（只保留「速度与激情」開頭或完整包含該詞的系列作）
+                    const filterTargets = aliasKeywords.length > 0
+                        ? [...aliasKeywords, rawInput, currentSearchWord]
+                        : [rawInput, currentSearchWord];
+                    list = await filterAndRankSearchResults(list, filterTargets);
+                } else {
+                    data = await fetchCmsPage('');
+                    list = data.list || [];
+                }
+
+                grid.style.opacity = '1';
+
+                if (data.class && Array.isArray(data.class) && data.class.length > 0) {
+                    renderCategoryButtons(data.class);
+                } else if (currentLoadedClasses.length === 0 && list.length > 0) {
+                    const extracted = [];
+                    list.forEach(item => {
+                        if (item.type_id && item.type_name) {
+                            extracted.push({ type_id: item.type_id, type_name: item.type_name });
+                        }
+                    });
+                    if (extracted.length > 0) {
+                        renderCategoryButtons(extracted);
+                    }
+                }
+
+                const parsedPageCount = parseInt(data.pagecount || data.page_count || 0, 10);
+                if (parsedPageCount > 0) {
+                    totalPages = parsedPageCount;
+                }
+
+                if (list.length === 0) {
+                    // 防呆機制：如果是翻到下一頁才發現沒資料（例如第9頁按下一頁到第10頁是空的），
+                    // 絕不清空畫面也不隱藏分頁列，而是自動退回上一頁並鎖定「下一頁」按鈕！
+                    if (isPageTurn && currentPage > 1) {
+                        currentPage = fallbackPage;
+                        totalPages = currentPage;
+                        isLastPageReached = true;
+                        grid.innerHTML = prevGridHtml;
+                        document.getElementById('pagination').style.display = prevPaginationDisplay || 'flex';
+                        updatePaginationUI();
+                        return;
+                    }
+
+                    grid.innerHTML = `查無相關影片。`;
+                    document.getElementById('pagination').style.display = 'none';
+                    if (scrollToResults) {
+                        setTimeout(() => {
+                            const targetEl = document.getElementById('category-row') || grid;
+                            targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }, 80);
+                    }
+                    return;
+                }
+
+                isLastPageReached = (totalPages > 0 && currentPage >= totalPages);
+
+                grid.innerHTML = '';
+                list.forEach(vod => {
+                    const card = document.createElement('div');
+                    card.className = 'movie-card';
+                    card.innerHTML = `
+                        <div class="movie-note">${vod.vod_remarks || ''}</div>
+                        <img src="${vod.vod_pic || ''}" onerror="this.src='https://placehold.co/140x195?text=No+Cover'" />
+                        <div class="movie-name" title="${vod.vod_name}">${vod.vod_name}</div>
+                    `;
+                    vod._sourceSiteId = api;
+                    card.onclick = () => renderEpisodes(vod, '', 0, false, api);
+                    grid.appendChild(card);
+                });
+
+                updatePaginationUI();
+
+                if (scrollToResults) {
+                    setTimeout(() => {
+                        const targetEl = document.getElementById('category-row') || grid;
+                        targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }, 80);
+                }
+
+            } catch (err) {
+                grid.style.opacity = '1';
+                if (isPageTurn && currentPage > 1) {
+                    currentPage = fallbackPage;
+                    grid.innerHTML = prevGridHtml;
+                    updatePaginationUI();
+                } else {
+                    grid.innerHTML = `<span style="color:red">載入失敗: ${err.message}</span>`;
+                }
+            }
+        }
+
+        function scrollToPlayerBox() {
+            if (isFullscreenActive()) return;
+            const target = document.getElementById('player-box');
+            if (target) {
+                target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+        }
+
+        function closeAltSourcesPanel() {
+            if (altSourcesPanel) altSourcesPanel.classList.remove('show');
+        }
+
+        // 僅針對「當前正在播放的這一集」的臨時已嘗試站點集合（防止無限循環；換片或換集自動重置，絕不封鎖其他影片）
+        let triedEpisodeApis = new Set();
+        let currentEpisodeAttemptKey = '';
+        let cachedAltResultsForEpisode = null;
+        let autoSwitchInProgress = false;
+
+        function getEpisodeAttemptKey(vodName, epName) {
+            return `${vodName || ''}__${epName || ''}`;
+        }
+
+        function renderEpisodes(vod, targetEpName = '', startTime = 0, preserveTriedSet = false, explicitSiteId = '') {
+            if (!preserveTriedSet) {
+                triedEpisodeApis.clear();
+                cachedAltResultsForEpisode = null;
+                autoSwitchInProgress = false;
+            }
+            activePlaybackSiteId = explicitSiteId || vod._sourceSiteId || vod.site_id || document.getElementById('site-select').value;
+            updateActiveSourceBadge(activePlaybackSiteId);
+            scrollToPlayerBox();
+            closeAltSourcesPanel();
+            currentVod = vod;
+            updateFavBtnUI();
+            updateOpEdUI();
+
+            updatePlayingTitle(vod.vod_name);
+            const epContainer = document.getElementById('episodes-grid');
+            epContainer.innerHTML = '';
+
+            const playUrls = vod.vod_play_url || '';
+            const epList = [];
+
+            const servers = playUrls.split('$$$');
+            let m3u8Group = servers.find(s => s.includes('.m3u8')) || servers[0] || '';
+            const episodes = m3u8Group.split('#');
+
+            episodes.forEach(item => {
+                const parts = item.split('$');
+                if (parts.length >= 2) {
+                    epList.push({ name: parts[0], url: parts[1] });
+                } else if (parts[0] && parts[0].startsWith('http')) {
+                    epList.push({ name: '播放', url: parts[0] });
+                }
+            });
+
+            if (epList.length === 0) {
+                epContainer.innerHTML = '無可用播放鏈接';
+                return;
+            }
+
+            let defaultPlayIndex = 0;
+            if (targetEpName) {
+                const foundIdx = epList.findIndex(e => e.name === targetEpName);
+                if (foundIdx !== -1) defaultPlayIndex = foundIdx;
+            }
+
+            epList.forEach((ep, index) => {
+                const btn = document.createElement('button');
+                btn.className = 'ep-btn';
+                btn.textContent = ep.name;
+                btn.onclick = (ev) => {
+                    document.querySelectorAll('.ep-btn').forEach(b => b.classList.remove('active'));
+                    btn.classList.add('active');
+
+                    const nextAttemptKey = getEpisodeAttemptKey(vod.vod_name, ep.name);
+                    if (ev && ev.isTrusted && currentEpisodeAttemptKey !== nextAttemptKey) {
+                        triedEpisodeApis.clear();
+                        cachedAltResultsForEpisode = null;
+                        autoSwitchInProgress = false;
+                    }
+                    currentEpisodeAttemptKey = nextAttemptKey;
+
+                    const curPlaySite = activePlaybackSiteId || document.getElementById('site-select').value;
+                    if (curPlaySite) triedEpisodeApis.add(curPlaySite);
+
+                    currentEpName = ep.name;
+                    currentStreamUrl = ep.url;
+
+                    const resumeSec = (index === defaultPlayIndex && startTime > 0) ? startTime : 0;
+                    playStream(ep.url, `${vod.vod_name} - ${ep.name}`, resumeSec);
+                    saveWatchHistory(vod, ep.name, ep.url, resumeSec, curPlaySite);
+                };
+                epContainer.appendChild(btn);
+
+                if (index === defaultPlayIndex) {
+                    btn.click();
+                }
+            });
+        }
+
+        // ==========================================
+        // 播放器中央轉圈 Loading + 即時下載速度 & 智慧死鏈偵測引擎
+        // ==========================================
+        let loadingWatchdogTimer = null;
+        let lastDataActivityTime = 0;
+        let hasReceivedAnyData = false;
+        let lastBufferedEnd = 0;
+        let currentSpeedStr = '0 KB/s';
+
+        function formatSpeed(bytesPerSec) {
+            if (!bytesPerSec || bytesPerSec <= 0) return '0 KB/s';
+            if (bytesPerSec >= 1024 * 1024) {
+                return `${(bytesPerSec / (1024 * 1024)).toFixed(2)} MB/s`;
+            }
+            return `${Math.round(bytesPerSec / 1024)} KB/s`;
+        }
+
+        function getBufferedAhead() {
+            try {
+                if (video.buffered && video.buffered.length > 0) {
+                    const end = video.buffered.end(video.buffered.length - 1);
+                    return Math.max(0, end - (video.currentTime || 0));
+                }
+            } catch (e) {}
+            return 0;
+        }
+
+        function showPlayerLoading(speedLabel = '正在連線片源...', subLabel = '偵測串流中', showSwitchBtn = false, showSpin = true, switchBtnText = '', switchBtnDisabled = false) {
+            if (!loadingOverlay) return;
+            loadingSpinner.style.display = showSpin ? 'block' : 'none';
+            loadingSpeedText.textContent = speedLabel;
+            loadingSpeedText.style.color = showSwitchBtn ? '#ff6b6b' : '#00ff88';
+            loadingStatusSub.textContent = subLabel;
+            if (showSwitchBtn) {
+                btnDeadLinkSwitch.style.display = 'inline-block';
+                btnDeadLinkSwitch.disabled = !!switchBtnDisabled;
+                btnDeadLinkSwitch.textContent = switchBtnText || '🔄 正在搜尋其他直鏈來源...';
+            } else {
+                btnDeadLinkSwitch.style.display = 'none';
+            }
+            loadingOverlay.classList.add('show');
+        }
+
+        function hidePlayerLoading() {
+            if (!loadingOverlay) return;
+            loadingOverlay.classList.remove('show');
+            btnDeadLinkSwitch.style.display = 'none';
+        }
+
+        function stopLoadingWatchdog() {
+            if (loadingWatchdogTimer) {
+                clearInterval(loadingWatchdogTimer);
+                loadingWatchdogTimer = null;
+            }
+        }
+
+        function startLoadingWatchdog() {
+            stopLoadingWatchdog();
+            const startTime = Date.now();
+            lastDataActivityTime = startTime;
+            hasReceivedAnyData = false;
+            lastBufferedEnd = 0;
+            currentSpeedStr = '0 KB/s';
+
+            showPlayerLoading('載入中... 0 KB/s', '正在連線伺服器', false, true);
+
+            loadingWatchdogTimer = setInterval(() => {
+                // 1. 使用者手動暫停時，絕對不顯示轉圈或換源提示，並持續刷新活動時間避免恢復播放時誤判超時
+                if (video.paused && !video.ended) {
+                    lastDataActivityTime = Date.now();
+                    hidePlayerLoading();
+                    return;
+                }
+
+                // 2. 若影片已順暢播放且未處於等待緩衝狀態，自動隱藏 Loading
+                if (!video.paused && video.readyState >= 3 && !video.seeking) {
+                    hidePlayerLoading();
+                    return;
+                }
+
+                const now = Date.now();
+                const elapsedSec = (now - startTime) / 1000;
+                const idleSec = (now - lastDataActivityTime) / 1000;
+
+                // 檢查瀏覽器緩衝區是否有在推進（特別針對 iPhone 原生播放器）
+                let currentBufEnd = 0;
+                try {
+                    if (video.buffered && video.buffered.length > 0) {
+                        currentBufEnd = video.buffered.end(video.buffered.length - 1);
+                    }
+                } catch (e) {}
+
+                if (currentBufEnd > lastBufferedEnd + 0.05) {
+                    lastBufferedEnd = currentBufEnd;
+                    lastDataActivityTime = now;
+                    hasReceivedAnyData = true;
+                }
+
+                const isDownloading = (idleSec < 2.5);
+
+                if (isDownloading) {
+                    // 有數據正在下載：顯示即時網速或已緩衝秒數，延長寬限期至 30 秒不誤判
+                    const bufAhead = getBufferedAhead().toFixed(1);
+                    const speedDisplay = (currentSpeedStr !== '0 KB/s')
+                        ? `載入中... ${currentSpeedStr}`
+                        : `緩衝中... (已載入 ${bufAhead}s)`;
+                    showPlayerLoading(speedDisplay, '串流數據下載中，請稍候', false, true);
+
+                    if (elapsedSec > 30) {
+                        showPlayerLoading(speedDisplay, '片源載入過慢，可嘗試切換其他直鏈', true, true);
+                    }
+                } else {
+                    // 無任何下載跡象（0 KB/s 且緩衝區未動）：
+                    // 若完全沒收到任何數據超過 10 秒，或中途斷流停滯超過 15 秒，啟動智慧自動換源（附防無限循環保護）
+                    const deadThreshold = hasReceivedAnyData ? 15 : 10;
+                    if (idleSec >= deadThreshold) {
+                        handleDeadLinkDetected('該來源連線逾時無回應');
+                    } else {
+                        const remainWait = Math.max(1, Math.ceil(deadThreshold - idleSec));
+                        showPlayerLoading(
+                            `等待回應... ${currentSpeedStr}`,
+                            `若無數據將於 ${remainWait} 秒後自動換源`,
+                            false,
+                            true
+                        );
+                    }
+                }
+            }, 600);
+        }
+
+        // 監聽原生 video 播放與緩衝事件
+        video.addEventListener('pause', () => {
+            hidePlayerLoading();
+        });
+
+        video.addEventListener('play', () => {
+            lastDataActivityTime = Date.now();
+        });
+
+        video.addEventListener('waiting', () => {
+            if (currentStreamUrl && !video.paused) {
+                showPlayerLoading(
+                    currentSpeedStr !== '0 KB/s' ? `緩衝中... ${currentSpeedStr}` : '正在緩衝畫面...',
+                    '網路波動緩衝中',
+                    false,
+                    true
+                );
+            }
+        });
+
+        video.addEventListener('playing', () => {
+            hasReceivedAnyData = true;
+            lastDataActivityTime = Date.now();
+            hidePlayerLoading();
+        });
+
+        video.addEventListener('canplay', () => {
+            if (!video.paused) {
+                hidePlayerLoading();
+            }
+        });
+
+        // ==========================================
+        // 智慧「一鍵換源」引擎（動態讀取使用者上傳設定檔的直鏈站點）
+        // ==========================================
+        let isSearchingSources = false;
+
+        function normalizeTitleForMatch(str) {
+            return (str || '')
+                .toLowerCase()
+                .replace(/[\s\-_：:（）()【】\[\]第季部集全HD高清藍光]/g, '');
+        }
+
+        function extractEpisodeListFromVod(vod) {
+            const playUrls = vod.vod_play_url || '';
+            const epList = [];
+            const servers = playUrls.split('$$$');
+            let m3u8Group = servers.find(s => s.includes('.m3u8')) || servers[0] || '';
+            const episodes = m3u8Group.split('#');
+            episodes.forEach(item => {
+                const parts = item.split('$');
+                if (parts.length >= 2) {
+                    epList.push({ name: parts[0].trim(), url: parts[1].trim() });
+                } else if (parts[0] && parts[0].startsWith('http')) {
+                    epList.push({ name: '播放', url: parts[0].trim() });
+                }
+            });
+            return epList;
+        }
+
+        function normalizeEpLabel(str) {
+            return (str || '').toLowerCase().replace(/[\s\-_第集期話话回全]/g, '');
+        }
+
+        function matchEpisodeFromList(epList, targetEpName) {
+            if (!epList || epList.length === 0) return null;
+            if (!targetEpName) return epList[0];
+
+            // 1. 精準比對集數名稱（例如「第1179集」===「第1179集」）
+            let found = epList.find(e => e.name === targetEpName);
+            if (found) return found;
+
+            // 2. 去除「第/集/話/期」等裝飾字後比對（例如「第1179集」vs「1179」vs「第1179話」）
+            const normTarget = normalizeEpLabel(targetEpName);
+            if (normTarget) {
+                found = epList.find(e => normalizeEpLabel(e.name) === normTarget);
+                if (found) return found;
+            }
+
+            // 3. 嚴格提取集數數字比對（例如「第1179集」只會匹配數字為 1179 的集數，絕不拿第01集魚目混珠）
+            const numMatch = targetEpName.match(/(\d+)/);
+            if (numMatch) {
+                const targetNum = parseInt(numMatch[1], 10);
+                found = epList.find(e => {
+                    const m = e.name.match(/(\d+)/);
+                    return m && parseInt(m[1], 10) === targetNum;
+                });
+                if (found) return found;
+            }
+
+            // 找不到完全符合的集數時直接回傳 null（寧缺勿濫，絕不抓不相干的第1集）
+            return null;
+        }
+
+        async function searchAvailableDirectSources() {
+            if (cachedAltResultsForEpisode && cachedAltResultsForEpisode.key === currentEpisodeAttemptKey) {
+                return cachedAltResultsForEpisode.results;
+            }
+
+            const candidateSites = (localPresetSites || []).filter(s => s && s.id);
+            if (candidateSites.length === 0) return [];
+
+            let searchWord = currentVod.vod_name;
+            if (converter) {
+                try { searchWord = await converter(searchWord); } catch (e) {}
+            }
+            let aliasCandidates = resolveAliasKeywords(currentVod.vod_name);
+            if (aliasCandidates.length === 0) {
+                aliasCandidates = await fetchWikidataAliases(currentVod.vod_name);
+            }
+            let altSearchWord = '';
+            if (aliasCandidates.length > 0) {
+                altSearchWord = converter ? await converter(aliasCandidates[0]) : aliasCandidates[0];
+            }
+
+            const targetNorm = normalizeTitleForMatch(currentVod.vod_name);
+
+            const tasks = candidateSites.map(async (site) => {
+                try {
+                    const query = `siteId=${encodeURIComponent(site.id)}&pg=1&wd=${encodeURIComponent(searchWord)}`;
+                    const res = await authFetch(`/api/cms/list?${query}`);
+                    const data = await res.json();
+                    let list = data.list || [];
+                    if (list.length === 0 && altSearchWord && altSearchWord !== searchWord) {
+                        const altQuery = `siteId=${encodeURIComponent(site.id)}&pg=1&wd=${encodeURIComponent(altSearchWord)}`;
+                        const altRes = await authFetch(`/api/cms/list?${altQuery}`);
+                        const altData = await altRes.json();
+                        list = altData.list || [];
+                    }
+                    if (list.length === 0) return null;
+
+                    const titleMatchedVods = list.filter(v => {
+                        const vNorm = normalizeTitleForMatch(v.vod_name);
+                        return v.vod_name === currentVod.vod_name ||
+                               vNorm === targetNorm ||
+                               (targetNorm.length >= 2 && (vNorm.includes(targetNorm) || targetNorm.includes(vNorm)));
+                    }).sort((a, b) => {
+                        const aExact = (a.vod_name === currentVod.vod_name || normalizeTitleForMatch(a.vod_name) === targetNorm) ? 1 : 0;
+                        const bExact = (b.vod_name === currentVod.vod_name || normalizeTitleForMatch(b.vod_name) === targetNorm) ? 1 : 0;
+                        return bExact - aExact;
+                    });
+
+                    for (const candidateVod of titleMatchedVods) {
+                        const epList = extractEpisodeListFromVod(candidateVod);
+                        const matchedEp = matchEpisodeFromList(epList, currentEpName);
+                        if (matchedEp && matchedEp.url) {
+                            return {
+                                siteName: site.name.replace(/\s*\(直鏈\)/g, ''),
+                                siteId: site.id,
+                                vod: candidateVod,
+                                ep: matchedEp
+                            };
+                        }
+                    }
+
+                    return null;
+                } catch (e) {
+                    return null;
+                }
+            });
+
+            const results = (await Promise.all(tasks)).filter(Boolean);
+            cachedAltResultsForEpisode = { key: currentEpisodeAttemptKey, results };
+            return results;
+        }
+
+        function switchToAlternativeSourceItem(item, isAuto = false) {
+            if (!item || !item.siteId) return;
+            triedEpisodeApis.add(item.siteId);
+
+            // 【關鍵修復】只切換「當前影片」的播放來源（activePlaybackSiteId），
+            // 絕對不去修改頂部瀏覽用的 site-select 與下方片單列表！
+            const resumeSec = (video && video.currentTime > 3) ? video.currentTime : 0;
+            renderEpisodes(item.vod, item.ep.name, resumeSec, true, item.siteId);
+
+            skipToast.textContent = isAuto
+                ? `⚡ 原來源不穩，已自動切換本劇至【${item.siteName}】(${item.ep.name})`
+                : `🔄 本劇已切換至【${item.siteName}】- ${item.ep.name}`;
+            skipToast.style.display = 'block';
+            setTimeout(() => { skipToast.style.display = 'none'; }, 3000);
+        }
+
+        async function handleDeadLinkDetected(reasonText = '該來源連線逾時') {
+            if (autoSwitchInProgress || !currentVod || !currentVod.vod_name) return;
+
+            const candidateSites = (localPresetSites || []).filter(s => s && s.id);
+            if (candidateSites.length === 0) {
+                showPlayerLoading('⚠️ 0 KB/s (無回應)', '目前無其他可用直鏈', true, false, '⚠️ 無替代直鏈', true);
+                return;
+            }
+
+            autoSwitchInProgress = true;
+            const curPlaySite = activePlaybackSiteId || document.getElementById('site-select').value;
+            if (curPlaySite) triedEpisodeApis.add(curPlaySite);
+
+            showPlayerLoading('⚠️ 0 KB/s (無回應)', '正在自動尋找其他可用直鏈...', true, true, '🔍 搜尋替代直鏈中...', true);
+
+            const results = await searchAvailableDirectSources();
+            const untriedAlternatives = results.filter(r => !triedEpisodeApis.has(r.siteId));
+
+            if (untriedAlternatives.length === 0) {
+                const onlyOneSource = (results.length <= 1);
+                const msgTitle = onlyOneSource ? '⚠️ 僅此 1 站有資源 (無其他源)' : `❌ 已試遍所有 ${results.length} 個可用直鏈`;
+                const subMsg = onlyOneSource ? '其他直鏈站點均無收錄此影片' : '目前所有來源皆無回應，已停止自動切換';
+                showPlayerLoading('⚠️ 無法播放', subMsg, true, false, msgTitle, true);
+                return;
+            }
+
+            const nextTarget = untriedAlternatives[0];
+            showPlayerLoading(
+                '⚠️ 來源無回應',
+                `即將自動改用【${nextTarget.siteName}】`,
+                true,
+                true,
+                `🔄 改用【${nextTarget.siteName}】播放`,
+                false
+            );
+
+            setTimeout(() => {
+                if (!video.paused && getEpisodeAttemptKey(currentVod && currentVod.vod_name, currentEpName) === currentEpisodeAttemptKey) {
+                    autoSwitchInProgress = false;
+                    switchToAlternativeSourceItem(nextTarget, true);
+                } else {
+                    autoSwitchInProgress = false;
+                }
+            }, 900);
+        }
+
+        async function triggerSmartSourceSwitch(autoPlayFirst = false) {
+            if (!currentVod || !currentVod.vod_name) {
+                alert('請先選擇一部影片後再使用換源功能');
+                return;
+            }
+
+            const candidateSites = (localPresetSites || []).filter(s => s && s.id);
+            if (candidateSites.length === 0) {
+                alert('目前尚無可用的隱藏直鏈站點。');
+                return;
+            }
+
+            if (isSearchingSources) return;
+            isSearchingSources = true;
+
+            const origBtnText = btnSwitchSource ? btnSwitchSource.textContent : '🔄 換源';
+            if (btnSwitchSource) {
+                btnSwitchSource.disabled = true;
+                btnSwitchSource.textContent = '🔍 搜尋中...';
+            }
+
+            const curPlaySite = activePlaybackSiteId || document.getElementById('site-select').value;
+            if (curPlaySite) triedEpisodeApis.add(curPlaySite);
+
+            const results = await searchAvailableDirectSources();
+            isSearchingSources = false;
+
+            if (btnSwitchSource) {
+                btnSwitchSource.disabled = false;
+                btnSwitchSource.textContent = origBtnText;
+            }
+
+            const epLabel = currentEpName || '此集';
+            const otherStations = results.filter(r => r.siteId !== curPlaySite);
+
+            if (otherStations.length === 0) {
+                const curName = getSiteNameById(curPlaySite) || '目前站點';
+                closeAltSourcesPanel();
+                skipToast.textContent = `⚠️ 僅【${curName}】有「${epLabel}」，其他直鏈站點均無收錄此集`;
+                skipToast.style.display = 'block';
+                setTimeout(() => { skipToast.style.display = 'none'; }, 3200);
+                return;
+            }
+
+            let untried = otherStations.filter(r => !triedEpisodeApis.has(r.siteId));
+            if (untried.length === 0) {
+                triedEpisodeApis.clear();
+                if (curPlaySite) triedEpisodeApis.add(curPlaySite);
+                untried = otherStations;
+            }
+
+            const nextTarget = untried[0];
+            if (nextTarget) {
+                switchToAlternativeSourceItem(nextTarget, false);
+            }
+        }
+
+        // ==========================================
+        // 核心播放控制 (秒開配置 + 原地斷線救援 + 網速監控)
+        // ==========================================
+        function playStream(rawUrl, title, startTime = 0) {
+            isTriggeringNext = false;
+            updateOpEdUI();
+            updatePlayingTitle(`準備載入：${title}`);
+            startLoadingWatchdog();
+
+            const proxiedUrl = `/api/proxy-m3u8?url=${encodeURIComponent(rawUrl)}&key=${encodeURIComponent(currentAccessKey)}&did=${encodeURIComponent(getOrCreateDeviceId())}`;
+
+            const rule = getCurrentOpEd();
+            let targetStart = 0;
+            let toastMsg = '';
+            if (startTime > 0) {
+                targetStart = startTime;
+                toastMsg = `▶ 已自動接續至：${formatProgressChinese(startTime)}`;
+            } else if (rule && rule.op > 0) {
+                targetStart = rule.op;
+                toastMsg = `⏭ 已為全劇自動跳過片頭至：${formatTime(rule.op)}`;
+            }
+
+            if (hlsInstance) {
+                hlsInstance.destroy();
+                hlsInstance = null;
+            }
+
+            let hasFallenBackToRaw = false;
+
+            const applyStartTime = () => {
+                if (targetStart > 0) {
+                    const safeTarget = (video.duration && !isNaN(video.duration) && video.duration > 5)
+                        ? Math.min(targetStart, video.duration - 2)
+                        : targetStart;
+                    video.currentTime = Math.max(0, safeTarget);
+                    skipToast.textContent = toastMsg;
+                    skipToast.style.display = 'block';
+                    setTimeout(() => { skipToast.style.display = 'none'; }, 2500);
+                }
+            };
+
+            if (Hls.isSupported()) {
+                hlsInstance = new Hls({
+                    enableWorker: true,
+                    lowLatencyMode: true,
+                    fragLoadingTimeOut: 20000
+                });
+
+                // 攔截切片下載事件計算即時下載速度 (MB/s 或 KB/s)
+                hlsInstance.on(Hls.Events.FRAG_LOADED, (event, data) => {
+                    hasReceivedAnyData = true;
+                    lastDataActivityTime = Date.now();
+                    try {
+                        const stats = data.frag && data.frag.stats;
+                        if (stats && stats.loading) {
+                            const bytes = stats.loaded || stats.total || 0;
+                            const durationMs = Math.max(1, (stats.loading.end || performance.now()) - (stats.loading.start || performance.now()));
+                            const bps = (bytes * 1000) / durationMs;
+                            currentSpeedStr = formatSpeed(bps);
+                        }
+                    } catch (e) {}
+                });
+
+                hlsInstance.on(Hls.Events.MANIFEST_LOADED, () => {
+                    lastDataActivityTime = Date.now();
+                });
+
+                hlsInstance.loadSource(proxiedUrl);
+                hlsInstance.attachMedia(video);
+
+                hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
+                    updatePlayingTitle(`${title}`);
+                    setMasterVolume(uiVolumeLevel, isAppMuted);
+                    video.play().then(() => {
+                        playBtn.textContent = '❚❚';
+                        applyStartTime();
+                    }).catch(e => console.log('等待點擊播放', e));
+                });
+
+                hlsInstance.on(Hls.Events.ERROR, (event, data) => {
+                    if (data.fatal) {
+                        if (!hasFallenBackToRaw && (!video.currentTime || video.currentTime < 2)) {
+                            hasFallenBackToRaw = true;
+                            console.log('代理載入失敗，切換直鏈播放');
+                            hlsInstance.loadSource(rawUrl);
+                            return;
+                        }
+
+                        const savedTime = (video && video.currentTime > 1) ? video.currentTime : targetStart;
+                        console.warn(`[播放中斷救援] 在 ${savedTime} 秒遇到錯誤:`, data.type);
+
+                        if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+                            hlsInstance.recoverMediaError();
+                        } else if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+                            handleDeadLinkDetected('該片源伺服器無法連線');
+                        } else {
+                            handleDeadLinkDetected('片源串流解析異常');
+                        }
+                    }
+                });
+            } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                video.src = proxiedUrl;
+                const onMeta = () => {
+                    hasReceivedAnyData = true;
+                    lastDataActivityTime = Date.now();
+                    updatePlayingTitle(`${title}`);
+                    setMasterVolume(uiVolumeLevel, isAppMuted);
+                    applyStartTime();
+                    video.removeEventListener('loadedmetadata', onMeta);
+                };
+                const onErr = () => {
+                    handleDeadLinkDetected('iOS 播放器無法載入此片源');
+                    video.removeEventListener('error', onErr);
+                };
+                video.addEventListener('loadedmetadata', onMeta);
+                video.addEventListener('error', onErr);
+                video.play().catch(() => {});
+            }
+        }
+
+        // ==========================================
+        // 全劇片頭 / 片尾記憶規則管理
+        // ==========================================
+        let isTriggeringNext = false;
+
+        function getOpEdRules() {
+            try { return JSON.parse(localStorage.getItem('tvbox_op_ed_rules') || '{}'); } catch(e) { return {}; }
+        }
+
+        function saveOpEdRules(rules) {
+            localStorage.setItem('tvbox_op_ed_rules', JSON.stringify(rules));
+        }
+
+        function getCurrentOpEd() {
+            if (!currentVod || !currentVod.vod_name) return null;
+            const rules = getOpEdRules();
+            return rules[currentVod.vod_name] || null;
+        }
+
+        function updateOpEdUI() {
+            const wrap = document.getElementById('op-ed-wrap');
+            const btnOp = document.getElementById('btn-set-op');
+            const btnEd = document.getElementById('btn-set-ed');
+            if (!currentVod || !currentVod.vod_name) {
+                if (wrap) wrap.style.display = 'none';
+                return;
+            }
+            if (wrap) wrap.style.display = 'flex';
+
+            const rule = getCurrentOpEd();
+            if (rule && rule.op > 0) {
+                btnOp.textContent = `⏭ ${formatTime(rule.op)}`;
+                btnOp.classList.add('active');
+            } else {
+                btnOp.textContent = `⏭ 片頭`;
+                btnOp.classList.remove('active');
+            }
+
+            if (rule && rule.edTail > 0) {
+                btnEd.textContent = `⏮ -${formatTime(rule.edTail)}`;
+                btnEd.classList.add('active');
+            } else {
+                btnEd.textContent = `⏮ 片尾`;
+                btnEd.classList.remove('active');
+            }
+        }
+
+        function toggleSetOp() {
+            resetControlsTimer();
+            if (!currentVod || !currentVod.vod_name) return;
+            const rules = getOpEdRules();
+            const name = currentVod.vod_name;
+            const current = rules[name] || {};
+
+            if (current.op > 0) {
+                delete current.op;
+                skipToast.textContent = `❌ 已取消《${name}》全劇片頭跳過`;
+            } else {
+                const t = Math.floor(video.currentTime || 0);
+                if (t <= 5) return alert('請播放到片頭結束的位置再點擊記錄');
+                current.op = t;
+                skipToast.textContent = `✅ 已記住《${name}》片頭 (${formatTime(t)})，所有集數開始時將自動跳過`;
+            }
+
+            rules[name] = current;
+            saveOpEdRules(rules);
+            updateOpEdUI();
+            skipToast.style.display = 'block';
+            setTimeout(() => { skipToast.style.display = 'none'; }, 2800);
+        }
+
+        function toggleSetEd() {
+            resetControlsTimer();
+            if (!currentVod || !currentVod.vod_name || !video.duration) return;
+            const rules = getOpEdRules();
+            const name = currentVod.vod_name;
+            const current = rules[name] || {};
+
+            if (current.edTail > 0) {
+                delete current.edTail;
+                skipToast.textContent = `❌ 已取消《${name}》全劇片尾跳過`;
+            } else {
+                const remain = Math.floor(video.duration - video.currentTime);
+                if (remain <= 5 || remain >= video.duration - 30) return alert('請播放到片尾曲即將開始的位置再點擊記錄');
+                current.edTail = remain;
+                skipToast.textContent = `✅ 已記住《${name}》片尾 (倒數 ${formatTime(remain)})，所有集數到此處將自動換集`;
+            }
+
+            rules[name] = current;
+            saveOpEdRules(rules);
+            updateOpEdUI();
+            skipToast.style.display = 'block';
+            setTimeout(() => { skipToast.style.display = 'none'; }, 2800);
+        }
+
+        function playNextEpisode(reason = '本集播放結束') {
+            const epButtons = Array.from(document.querySelectorAll('.ep-btn'));
+            const activeIdx = epButtons.findIndex(b => b.classList.contains('active'));
+
+            if (activeIdx !== -1 && activeIdx + 1 < epButtons.length) {
+                const nextBtn = epButtons[activeIdx + 1];
+                skipToast.textContent = `▶ ${reason}，自動接續：${nextBtn.textContent}`;
+                skipToast.style.display = 'block';
+
+                setTimeout(() => {
+                    skipToast.style.display = 'none';
+                    nextBtn.click();
+                }, 800);
+            }
+        }
+    </script>
+</body>
+</html>

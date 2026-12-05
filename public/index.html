@@ -139,6 +139,7 @@
             cursor: pointer;
         }
         .auth-submit-btn:hover { background: #ff1e27; }
+        .auth-submit-btn:disabled { background: #555; cursor: not-allowed; }
         .auth-err-msg {
             color: #ff6b6b;
             font-size: 13px;
@@ -203,6 +204,10 @@
             aspect-ratio: auto !important;
             object-fit: contain !important;
             margin: 0 auto !important;
+        }
+        /* iPhone 直式全螢幕底部控制列加上安全區域距離，避免時間被底部橫條遮擋 */
+        .player-box.vertical-fullscreen .custom-controls {
+            padding-bottom: max(24px, calc(12px + env(safe-area-inset-bottom))) !important;
         }
         .active-source-badge {
             font-size: 12px;
@@ -1029,7 +1034,7 @@
         <div class="auth-card">
             <h2>🔐 Web TVBox 影視中心</h2>
             <p>請輸入專屬授權金鑰以開啟影視服務</p>
-            <input type="text" class="auth-input" id="access-key-input" placeholder="例如：VIP-XXXX-XXXX-XXXX" onkeydown="if(event.key==='Enter') submitAccessKey()">
+            <input type="text" class="auth-input" id="access-key-input" placeholder="請輸入授權金鑰" autocomplete="off" onkeydown="if(event.key==='Enter') submitAccessKey()">
             <button class="auth-submit-btn" id="auth-submit-btn" onclick="submitAccessKey()">驗證並進入</button>
             <div class="auth-err-msg" id="auth-err-msg"></div>
             <div class="auth-notice-box">
@@ -1233,7 +1238,7 @@
         let currentSearchWord = '';
         let currentRawSearchWord = '';
 
-        // 兩岸影視譯名雙向對照庫（解決台灣譯名與大陸資源站片名不同導致搜不到的問題）
+        // 兩岸影視譯名雙向對照庫
         const TW_CN_TITLE_ALIASES = [
             ['今際之國的闖關者', '弥留之国的爱丽丝'],
             ['神隱少女', '千与千寻'],
@@ -2054,12 +2059,13 @@
         let localPresetSites = [];
 
         // ==========================================
-        // 授權金鑰 + 單一裝置綁定 + 認證請求封裝
+        // 授權金鑰 + 單一裝置綁定 + 冷卻封鎖 + 認證請求封裝
         // ==========================================
         let currentAccessKey = localStorage.getItem('tvbox_access_key') || '';
-        let activePlaybackSiteId = ''; // 當前正在播放這部劇的來源 ID（與下方瀏覽用 site-select 徹底分離）
-        let allKnownSitesMap = new Map(); // siteId -> { id, name, type }
+        let activePlaybackSiteId = '';
+        let allKnownSitesMap = new Map();
         let isVerticalFullscreen = false;
+        let authLockTimer = null;
 
         function getOrCreateDeviceId() {
             let did = localStorage.getItem('tvbox_device_id');
@@ -2077,6 +2083,7 @@
             if (isFullscreenActive()) exitAllFullscreen();
             if (errEl) errEl.textContent = errorMessage || '';
             if (gate) gate.classList.remove('hidden');
+            checkSavedAuthLock();
         }
 
         function hideAuthGate() {
@@ -2105,7 +2112,59 @@
             document.getElementById('access-key-input').value = '';
             document.getElementById('auth-status-pill').style.display = 'none';
             document.getElementById('btn-logout-key').style.display = 'none';
-            showAuthGate('已登出，請輸入通行金鑰');
+            showAuthGate('已登出，請輸入授權金鑰');
+        }
+
+        function startAuthLockCountdown(waitSec, isIpBanned = false) {
+            clearInterval(authLockTimer);
+            const btn = document.getElementById('auth-submit-btn');
+            const input = document.getElementById('access-key-input');
+            const errEl = document.getElementById('auth-err-msg');
+            let remain = Math.max(1, parseInt(waitSec, 10) || 30);
+
+            localStorage.setItem('tvbox_auth_lock_until', String(Date.now() + remain * 1000));
+            localStorage.setItem('tvbox_auth_lock_banned', isIpBanned ? '1' : '0');
+
+            const updateLockUI = () => {
+                if (remain <= 0) {
+                    clearInterval(authLockTimer);
+                    localStorage.removeItem('tvbox_auth_lock_until');
+                    localStorage.removeItem('tvbox_auth_lock_banned');
+                    if (btn) { btn.disabled = false; btn.textContent = '驗證並進入'; }
+                    if (input) input.disabled = false;
+                    if (errEl) errEl.textContent = '';
+                    return;
+                }
+                if (btn) {
+                    btn.disabled = true;
+                    btn.textContent = isIpBanned ? `IP 已封鎖 (${remain}s)` : `請等待 ${remain} 秒`;
+                }
+                if (input) input.disabled = true;
+                if (errEl) {
+                    if (isIpBanned) {
+                        const mins = Math.floor(remain / 60);
+                        const secs = remain % 60;
+                        errEl.textContent = `錯誤次數過多，IP 已被封鎖 30 分鐘（剩餘 ${mins} 分 ${secs} 秒）`;
+                    } else {
+                        errEl.textContent = `輸入錯誤次數過多，請等待 ${remain} 秒後再試`;
+                    }
+                }
+                remain -= 1;
+            };
+
+            updateLockUI();
+            authLockTimer = setInterval(updateLockUI, 1000);
+        }
+
+        function checkSavedAuthLock() {
+            const lockUntil = parseInt(localStorage.getItem('tvbox_auth_lock_until') || '0', 10);
+            const isBanned = localStorage.getItem('tvbox_auth_lock_banned') === '1';
+            if (lockUntil > Date.now()) {
+                const remainSec = Math.ceil((lockUntil - Date.now()) / 1000);
+                startAuthLockCountdown(remainSec, isBanned);
+                return true;
+            }
+            return false;
         }
 
         async function authFetch(url, options = {}) {
@@ -2128,9 +2187,11 @@
         }
 
         async function verifyAndEnter(keyToTry, isSilentInit = false) {
+            if (checkSavedAuthLock()) return false;
+
             const cleanKey = (keyToTry || '').trim().toUpperCase();
             if (!cleanKey) {
-                if (!isSilentInit) showAuthGate('請輸入通行金鑰');
+                if (!isSilentInit) showAuthGate('請輸入授權金鑰');
                 return false;
             }
             const btn = document.getElementById('auth-submit-btn');
@@ -2147,9 +2208,14 @@
 
                 if (!res.ok || !data.ok) {
                     showAuthGate(data.error || '驗證失敗');
+                    if (data.waitSec && data.waitSec > 0) {
+                        startAuthLockCountdown(data.waitSec, !!data.isIpBanned);
+                    }
                     return false;
                 }
 
+                localStorage.removeItem('tvbox_auth_lock_until');
+                localStorage.removeItem('tvbox_auth_lock_banned');
                 currentAccessKey = data.key;
                 localStorage.setItem('tvbox_access_key', currentAccessKey);
                 updateAuthPillUI(data);
@@ -2274,7 +2340,6 @@
                 speechRecognition.onresult = (event) => {
                     const transcript = (event.results && event.results[0] && event.results[0][0] && event.results[0][0].transcript) || '';
                     const cleaned = transcript.replace(/[。，！？、.!?,]/g, '').trim();
-                    // 取得語音文字後立即強制 abort 並釋放實體，讓 iPhone 立刻結束麥克風與音訊錄製狀態
                     cleanupVoiceRecognizer(true);
                     if (cleaned) {
                         document.getElementById('search-input').value = cleaned;
@@ -2575,13 +2640,11 @@
             isVerticalFullscreen = true;
             playerBox.classList.add('vertical-fullscreen');
 
-            // 手機端（iOS / Android）優先使用不旋轉的直式偽全螢幕，確保不會被強制橫屏且手勢與控制列最穩
             if (isMobileMode || isIOSDevice() || (!playerBox.requestFullscreen && !playerBox.webkitRequestFullscreen)) {
                 enterPseudoFullscreen(false, true);
                 return;
             }
 
-            // 電腦端走原生全螢幕 + 黑底 9:16 滿高置中
             try {
                 if (playerBox.requestFullscreen) {
                     await playerBox.requestFullscreen();
@@ -2607,7 +2670,6 @@
             });
         }
 
-        // 自動偵測直式短劇（高度 > 寬度），亮燈提示「直式全螢幕」按鈕
         video.addEventListener('loadedmetadata', () => {
             if (vfsBtn) {
                 if (video.videoHeight && video.videoWidth && video.videoHeight > video.videoWidth) {
@@ -2644,16 +2706,12 @@
         });
 
         // ==========================================
-        // 手機版全方位觸控手勢引擎（保持原設計不變）
-        // - 雙擊左/右：倒退 10 秒 / 快轉 10 秒
-        // - 左側上下滑動：調整亮度增加 / 減少
-        // - 右側上下滑動：調整音量增加 / 減少 (0% ~ 100%)
-        // - 左右水平滑動：控制進度條增加 / 減少
+        // 手機版全方位觸控手勢引擎
         // ==========================================
         let touchStartX = 0;
         let touchStartY = 0;
         let touchStartTime = 0;
-        let touchGestureType = null; // 'brightness' | 'volume' | 'seek' | null
+        let touchGestureType = null;
         let initialGestureVal = 0;
         let targetSeekTime = 0;
         let osdHideTimer = null;
@@ -2737,7 +2795,7 @@
                         initialGestureVal = videoBrightness;
                     } else {
                         touchGestureType = 'volume';
-                        initialGestureVal = getEffectiveLevel(); // 0.0 ~ 1.0
+                        initialGestureVal = getEffectiveLevel();
                     }
                 } else {
                     if (video.duration && !isNaN(video.duration)) {
@@ -2984,7 +3042,6 @@
             if (now - lastSkipTime < 3500) return;
             lastSkipTime = now;
 
-            console.log(`%c[精準命中] 識別到廣告文字:「${detectedText}」，立即快進 26 秒！`, 'color:#00ff00; font-size:14px; font-weight:bold;');
             let target = video.currentTime + 26;
             if (video.duration && target > video.duration) target = video.duration;
             video.currentTime = target;
@@ -3358,10 +3415,6 @@
             }
         }
 
-
-        // ==========================================
-        // 方案一：Wikidata 全球開源資料庫即時抓取兩岸譯名（附本機快取與 1.5 秒超時保護）
-        // ==========================================
         function getWikidataAliasCache() {
             try { return JSON.parse(localStorage.getItem('tvbox_wikidata_aliases') || '{}'); } catch (e) { return {}; }
         }
@@ -3380,7 +3433,6 @@
             const queryText = (rawTitle || '').trim();
             if (!queryText || queryText.length < 2) return [];
 
-            // 1. 先檢查本機 Wikidata 快取（0 毫秒秒回）
             const cache = getWikidataAliasCache();
             if (Array.isArray(cache[queryText])) {
                 return cache[queryText];
@@ -3390,7 +3442,6 @@
             const timer = setTimeout(() => controller.abort(), 1600);
 
             try {
-                // 2. 向 Wikidata 公開 API 搜尋條目 Q 碼（支援跨域 origin=*，不消耗後端流量）
                 const searchUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(queryText)}&language=zh-tw&uselang=zh-tw&type=item&limit=3&format=json&origin=*`;
                 const sRes = await fetch(searchUrl, { signal: controller.signal });
                 const sData = await sRes.json();
@@ -3400,7 +3451,6 @@
                     return [];
                 }
 
-                // 優先挑選描述中包含電影、電視、動畫、漫畫、劇集等影視關鍵字的 Q 碼
                 const mediaRegex = /電影|电影|電視|电视|動畫|动画|劇集|剧集|影集|漫畫|漫画|film|series|anime|drama|television/i;
                 const sortedItems = [...items].sort((a, b) => {
                     const aScore = mediaRegex.test(a.description || '') ? 1 : 0;
@@ -3410,7 +3460,6 @@
 
                 const targetQids = sortedItems.slice(0, 2).map(it => it.id).join('|');
 
-                // 3. 取得該 Q 碼的中國大陸簡體名稱（zh-cn）與別名（aliases）
                 const entityUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(targetQids)}&props=labels|aliases&languages=zh-cn|zh-hans|zh-tw|zh-hk&format=json&origin=*`;
                 const eRes = await fetch(entityUrl, { signal: controller.signal });
                 const eData = await eRes.json();
@@ -3465,6 +3514,9 @@
         window.addEventListener('DOMContentLoaded', () => {
             renderHistoryUI();
             updateFavCountBadge();
+            if (checkSavedAuthLock()) {
+                return;
+            }
             if (currentAccessKey) {
                 document.getElementById('access-key-input').value = currentAccessKey;
                 verifyAndEnter(currentAccessKey, true);
@@ -3506,7 +3558,6 @@
                     lineSelect.appendChild(opt);
                 });
 
-                // 預設優先選取雲端隱藏直鏈（最穩最快），若無直鏈才選第一條遠端線路
                 lineSelect.selectedIndex = defaultIndex;
                 await parseSelectedLine(isAutoInit);
             } catch (err) {
@@ -3638,7 +3689,6 @@
             let rawWord = document.getElementById('search-input').value.trim();
             if (!rawWord) return alert('請輸入搜尋關鍵字');
 
-            // 手機版搜尋時自動收起虛擬鍵盤，避免鍵盤遮擋下方搜尋結果
             document.getElementById('search-input').blur();
 
             currentRawSearchWord = rawWord;
@@ -3717,7 +3767,6 @@
             const prevGridHtml = grid.innerHTML;
             const prevPaginationDisplay = document.getElementById('pagination').style.display;
 
-            // 翻頁時保留原畫面並呈現微半透明載入感，避免畫面閃白；切換分類或新搜尋才顯示載入文字
             if (isPageTurn && currentPage > 1) {
                 grid.style.opacity = '0.55';
             } else {
@@ -3758,11 +3807,11 @@
                     for (const t of normTargets) {
                         if (!t) continue;
                         if (nTitle1 === t || nTitle2 === t) {
-                            matchScore = Math.max(matchScore, 100); // 完全一致
+                            matchScore = Math.max(matchScore, 100);
                         } else if (nTitle1.startsWith(t) || nTitle2.startsWith(t)) {
-                            matchScore = Math.max(matchScore, 80);  // 以目標片名開頭（例如「速度与激情1」~「速度与激情10」）
+                            matchScore = Math.max(matchScore, 80);
                         } else if (t.length >= 2 && (nTitle1.includes(t) || nTitle2.includes(t))) {
-                            matchScore = Math.max(matchScore, 50);  // 片名完整包含目標片名
+                            matchScore = Math.max(matchScore, 50);
                         }
                     }
 
@@ -3771,7 +3820,6 @@
                     }
                 }
 
-                // 若嚴格片名過濾後有結果，則淘汰所有無關雜訊並按精準度＋系列集數順序排列
                 if (scored.length > 0) {
                     scored.sort((a, b) => {
                         if (b.matchScore !== a.matchScore) return b.matchScore - a.matchScore;
@@ -3780,7 +3828,6 @@
                     return scored.map(s => s.vod);
                 }
 
-                // 安全保底：僅當資源站片名完全不匹配時才保留原結果，避免畫面空白
                 return rawList;
             };
 
@@ -3807,13 +3854,11 @@
                         }
                     }
 
-                    // 規則 1：若命中台陸譯名對照（如「玩命關頭」->「速度与激情」），直接優先用大陸譯名查詢，避免用台灣譯名向資源站撈出拆字雜訊
                     if (aliasKeywords.length > 0) {
                         const primaryAlias = aliasKeywords[0];
                         data = await fetchCmsPage(primaryAlias);
                         list = data.list || [];
 
-                        // 若首選別名沒結果或有多個正式譯名，補查其餘別名
                         if (aliasKeywords.length > 1) {
                             const extraAliasRes = await Promise.all(aliasKeywords.slice(1, 3).map(kw => fetchCmsPage(kw).catch(() => ({ list: [] }))));
                             const seenIds = new Set(list.map(v => `${v.vod_id}_${v.vod_name}`));
@@ -3828,7 +3873,6 @@
                             });
                         }
 
-                        // 若別名完全查無資料，才退回用原始關鍵字查詢
                         if (list.length === 0 && primaryAlias !== currentSearchWord) {
                             data = await fetchCmsPage(currentSearchWord);
                             list = data.list || [];
@@ -3838,7 +3882,6 @@
                         list = data.list || [];
                     }
 
-                    // 規則 2 & 3：執行片名前綴與核心詞精準過濾＋系列排序（只保留「速度与激情」開頭或完整包含該詞的系列作）
                     const filterTargets = aliasKeywords.length > 0
                         ? [...aliasKeywords, rawInput, currentSearchWord]
                         : [rawInput, currentSearchWord];
@@ -3870,8 +3913,6 @@
                 }
 
                 if (list.length === 0) {
-                    // 防呆機制：如果是翻到下一頁才發現沒資料（例如第9頁按下一頁到第10頁是空的），
-                    // 絕不清空畫面也不隱藏分頁列，而是自動退回上一頁並鎖定「下一頁」按鈕！
                     if (isPageTurn && currentPage > 1) {
                         currentPage = fallbackPage;
                         totalPages = currentPage;
@@ -3942,7 +3983,6 @@
             if (altSourcesPanel) altSourcesPanel.classList.remove('show');
         }
 
-        // 僅針對「當前正在播放的這一集」的臨時已嘗試站點集合（防止無限循環；換片或換集自動重置，絕不封鎖其他影片）
         let triedEpisodeApis = new Set();
         let currentEpisodeAttemptKey = '';
         let cachedAltResultsForEpisode = null;
@@ -4001,7 +4041,14 @@
                 const btn = document.createElement('button');
                 btn.className = 'ep-btn';
                 btn.textContent = ep.name;
-                btn.onclick = (ev) => {
+                btn.onclick = async (ev) => {
+                    // 切換集數或點擊新影片時，即時向後端確認此裝置是否仍為合法綁定裝置
+                    try {
+                        await authFetch('/api/auth/check-session');
+                    } catch (e) {
+                        return;
+                    }
+
                     document.querySelectorAll('.ep-btn').forEach(b => b.classList.remove('active'));
                     btn.classList.add('active');
 
@@ -4098,14 +4145,12 @@
             showPlayerLoading('載入中... 0 KB/s', '正在連線伺服器', false, true);
 
             loadingWatchdogTimer = setInterval(() => {
-                // 1. 使用者手動暫停時，絕對不顯示轉圈或換源提示，並持續刷新活動時間避免恢復播放時誤判超時
                 if (video.paused && !video.ended) {
                     lastDataActivityTime = Date.now();
                     hidePlayerLoading();
                     return;
                 }
 
-                // 2. 若影片已順暢播放且未處於等待緩衝狀態，自動隱藏 Loading
                 if (!video.paused && video.readyState >= 3 && !video.seeking) {
                     hidePlayerLoading();
                     return;
@@ -4115,7 +4160,6 @@
                 const elapsedSec = (now - startTime) / 1000;
                 const idleSec = (now - lastDataActivityTime) / 1000;
 
-                // 檢查瀏覽器緩衝區是否有在推進（特別針對 iPhone 原生播放器）
                 let currentBufEnd = 0;
                 try {
                     if (video.buffered && video.buffered.length > 0) {
@@ -4132,7 +4176,6 @@
                 const isDownloading = (idleSec < 2.5);
 
                 if (isDownloading) {
-                    // 有數據正在下載：顯示即時網速或已緩衝秒數，延長寬限期至 30 秒不誤判
                     const bufAhead = getBufferedAhead().toFixed(1);
                     const speedDisplay = (currentSpeedStr !== '0 KB/s')
                         ? `載入中... ${currentSpeedStr}`
@@ -4143,8 +4186,6 @@
                         showPlayerLoading(speedDisplay, '片源載入過慢，可嘗試切換其他直鏈', true, true);
                     }
                 } else {
-                    // 無任何下載跡象（0 KB/s 且緩衝區未動）：
-                    // 若完全沒收到任何數據超過 10 秒，或中途斷流停滯超過 15 秒，啟動智慧自動換源（附防無限循環保護）
                     const deadThreshold = hasReceivedAnyData ? 15 : 10;
                     if (idleSec >= deadThreshold) {
                         handleDeadLinkDetected('該來源連線逾時無回應');
@@ -4161,7 +4202,6 @@
             }, 600);
         }
 
-        // 監聽原生 video 播放與緩衝事件
         video.addEventListener('pause', () => {
             hidePlayerLoading();
         });
@@ -4194,7 +4234,7 @@
         });
 
         // ==========================================
-        // 智慧「一鍵換源」引擎（動態讀取使用者上傳設定檔的直鏈站點）
+        // 智慧「一鍵換源」引擎
         // ==========================================
         let isSearchingSources = false;
 
@@ -4229,18 +4269,15 @@
             if (!epList || epList.length === 0) return null;
             if (!targetEpName) return epList[0];
 
-            // 1. 精準比對集數名稱（例如「第1179集」===「第1179集」）
             let found = epList.find(e => e.name === targetEpName);
             if (found) return found;
 
-            // 2. 去除「第/集/話/期」等裝飾字後比對（例如「第1179集」vs「1179」vs「第1179話」）
             const normTarget = normalizeEpLabel(targetEpName);
             if (normTarget) {
                 found = epList.find(e => normalizeEpLabel(e.name) === normTarget);
                 if (found) return found;
             }
 
-            // 3. 嚴格提取集數數字比對（例如「第1179集」只會匹配數字為 1179 的集數，絕不拿第01集魚目混珠）
             const numMatch = targetEpName.match(/(\d+)/);
             if (numMatch) {
                 const targetNum = parseInt(numMatch[1], 10);
@@ -4251,7 +4288,6 @@
                 if (found) return found;
             }
 
-            // 找不到完全符合的集數時直接回傳 null（寧缺勿濫，絕不抓不相干的第1集）
             return null;
         }
 
@@ -4331,8 +4367,6 @@
             if (!item || !item.siteId) return;
             triedEpisodeApis.add(item.siteId);
 
-            // 【關鍵修復】只切換「當前影片」的播放來源（activePlaybackSiteId），
-            // 絕對不去修改頂部瀏覽用的 site-select 與下方片單列表！
             const resumeSec = (video && video.currentTime > 3) ? video.currentTime : 0;
             renderEpisodes(item.vod, item.ep.name, resumeSec, true, item.siteId);
 
@@ -4447,7 +4481,7 @@
         }
 
         // ==========================================
-        // 核心播放控制 (秒開配置 + 原地斷線救援 + 網速監控)
+        // 核心播放控制
         // ==========================================
         function playStream(rawUrl, title, startTime = 0) {
             isTriggeringNext = false;
@@ -4494,7 +4528,6 @@
                     fragLoadingTimeOut: 20000
                 });
 
-                // 攔截切片下載事件計算即時下載速度 (MB/s 或 KB/s)
                 hlsInstance.on(Hls.Events.FRAG_LOADED, (event, data) => {
                     hasReceivedAnyData = true;
                     lastDataActivityTime = Date.now();
@@ -4529,13 +4562,9 @@
                     if (data.fatal) {
                         if (!hasFallenBackToRaw && (!video.currentTime || video.currentTime < 2)) {
                             hasFallenBackToRaw = true;
-                            console.log('代理載入失敗，切換直鏈播放');
                             hlsInstance.loadSource(rawUrl);
                             return;
                         }
-
-                        const savedTime = (video && video.currentTime > 1) ? video.currentTime : targetStart;
-                        console.warn(`[播放中斷救援] 在 ${savedTime} 秒遇到錯誤:`, data.type);
 
                         if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
                             hlsInstance.recoverMediaError();

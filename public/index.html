@@ -2229,6 +2229,7 @@
                 localStorage.setItem('tvbox_access_key', currentAccessKey);
                 updateAuthPillUI(data);
                 hideAuthGate();
+                syncUserDataFromServer();
                 await loadHiddenSourcesFromServer(isSilentInit);
                 return true;
             } catch (err) {
@@ -2972,6 +2973,9 @@
             if (now - lastAutoSaveTime > 3000 && currentVod && video.currentTime > 1) {
                 lastAutoSaveTime = now;
                 syncCurrentProgress(video.currentTime);
+                if (now - lastCloudSyncTime > 600000) {
+                    pushUserDataToCloud(true);
+                }
             }
 
             const opEd = getCurrentOpEd();
@@ -2987,6 +2991,7 @@
         video.addEventListener('pause', () => {
             if (currentVod && video.currentTime > 1) {
                 syncCurrentProgress(video.currentTime);
+                pushUserDataToCloud(false);
             }
         });
 
@@ -3151,6 +3156,93 @@
             }
         });
 
+        
+        // ==========================================
+        // 雲端同步引擎（將我的最愛與觀看紀錄綁定金鑰存入 MongoDB）
+        // ==========================================
+        let cloudSyncTimer = null;
+        let lastCloudSyncTime = 0;
+
+        async function syncUserDataFromServer() {
+            if (!currentAccessKey) return;
+            try {
+                const res = await authFetch('/api/user/data');
+                const data = await res.json();
+                if (data.ok) {
+                    const serverFavs = Array.isArray(data.favorites) ? data.favorites : [];
+                    const serverHist = Array.isArray(data.history) ? data.history : [];
+
+                    // 若雲端已有紀錄，優先以雲端為準並寫入本機快取；若雲端為空但本機有舊資料，則自動上傳備份
+                    const localFavs = getFavorites();
+                    const localHist = getWatchHistory();
+
+                    if (serverFavs.length > 0 || serverHist.length > 0) {
+                        localStorage.setItem('tvbox_favorites', JSON.stringify(serverFavs));
+                        localStorage.setItem('tvbox_history', JSON.stringify(serverHist));
+                        renderHistoryUI();
+                        updateFavCountBadge();
+                        if (isShowingFavList) renderFavoritesGrid();
+                    } else if (localFavs.length > 0 || localHist.length > 0) {
+                        pushUserDataToCloud(true);
+                    }
+                }
+            } catch (e) {
+                console.warn('雲端資料同步略過:', e.message);
+            }
+        }
+
+        function pushUserDataToCloud(immediate = false) {
+            if (!currentAccessKey) return;
+            clearTimeout(cloudSyncTimer);
+            const doPush = async () => {
+                lastCloudSyncTime = Date.now();
+                try {
+                    await authFetch('/api/user/data', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            favorites: getFavorites(),
+                            history: getWatchHistory()
+                        })
+                    });
+                } catch (e) {}
+            };
+            if (immediate) {
+                doPush();
+            } else {
+                cloudSyncTimer = setTimeout(doPush, 1200);
+            }
+        }
+
+        function flushUserDataOnPageHide() {
+            if (!currentAccessKey) return;
+            if (currentVod && video && video.currentTime > 1) {
+                syncCurrentProgress(video.currentTime);
+            }
+            try {
+                fetch('/api/user/data', {
+                    method: 'POST',
+                    keepalive: true,
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'x-access-key': currentAccessKey,
+                        'x-device-id': getOrCreateDeviceId()
+                    },
+                    body: JSON.stringify({
+                        favorites: getFavorites(),
+                        history: getWatchHistory()
+                    })
+                }).catch(() => {});
+            } catch (e) {}
+        }
+
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'hidden') {
+                flushUserDataOnPageHide();
+            }
+        });
+        window.addEventListener('pagehide', flushUserDataOnPageHide);
+
         // ==========================================
         // 觀看紀錄與收藏管理
         // ==========================================
@@ -3216,6 +3308,7 @@
             if (list.length > 25) list = list.slice(0, 25);
             localStorage.setItem('tvbox_history', JSON.stringify(list));
             renderHistoryUI();
+            pushUserDataToCloud(false);
         }
 
         function renderHistoryUI() {
@@ -3264,12 +3357,14 @@
             list.splice(index, 1);
             localStorage.setItem('tvbox_history', JSON.stringify(list));
             renderHistoryUI();
+            pushUserDataToCloud(false);
         }
 
         function clearAllHistory() {
             if (!confirm('確定要清空所有觀看紀錄嗎？')) return;
             localStorage.removeItem('tvbox_history');
             renderHistoryUI();
+            pushUserDataToCloud(true);
         }
 
         function getFavorites() {
@@ -3290,6 +3385,7 @@
             let list = getFavorites();
             list = list.filter(item => item.vod_name !== vodName);
             localStorage.setItem('tvbox_favorites', JSON.stringify(list));
+            pushUserDataToCloud(false);
 
             updateFavCountBadge();
             updateFavBtnUI();
@@ -3321,6 +3417,7 @@
             }
 
             localStorage.setItem('tvbox_favorites', JSON.stringify(list));
+            pushUserDataToCloud(false);
             updateFavBtnUI();
             updateFavCountBadge();
 

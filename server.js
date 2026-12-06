@@ -532,6 +532,39 @@ app.post('/api/auth/verify', async (req, res) => {
     });
 });
 
+
+// ==========================================
+// 使用者雲端同步 API（觀看紀錄與我的最愛綁定金鑰）
+// ==========================================
+app.get('/api/user/data', requireUserAuth, async (req, res) => {
+    try {
+        const doc = req.userKeyDoc;
+        res.json({
+            ok: true,
+            favorites: Array.isArray(doc.favorites) ? doc.favorites : [],
+            history: Array.isArray(doc.history) ? doc.history : []
+        });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
+app.post('/api/user/data', requireUserAuth, async (req, res) => {
+    try {
+        const cleanKey = req.userKeyDoc.key;
+        const { favorites, history } = req.body || {};
+        const updates = {};
+        if (Array.isArray(favorites)) updates.favorites = favorites.slice(0, 200);
+        if (Array.isArray(history)) updates.history = history.slice(0, 30);
+        if (Object.keys(updates).length > 0) {
+            await dbStore.updateKey(cleanKey, updates);
+        }
+        res.json({ ok: true });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
 // 切換集數／點擊新影片時的即時輕量裝置綁定校驗（僅比對 deviceId，極省資源）
 app.get('/api/auth/check-session', requireUserAuth, (req, res) => {
     res.json({ ok: true });
@@ -587,7 +620,9 @@ app.post('/api/admin/keys/generate', requireAdmin, async (req, res) => {
                 createdAt: now + i,
                 activatedAt: null,
                 expiresAt: null,
-                lastUsedAt: null
+                lastUsedAt: null,
+                favorites: [],
+                history: []
             });
         }
         await dbStore.insertKeys(newDocs);

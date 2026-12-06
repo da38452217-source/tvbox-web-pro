@@ -300,8 +300,12 @@ function requireAdmin(req, res, next) {
 }
 
 // ==========================================
-// 防暴力破解：IP 階梯式冷卻 + 錯 10 次封鎖 30 分鐘
+// 防暴力破解：
+// 1. 管理員後台登入：錯 3 次直接永久封鎖該 IP（強制要求換新 IP 才能再試）
+// 2. 前台金鑰驗證：IP 階梯式冷卻 + 錯 10 次封鎖 30 分鐘
 // ==========================================
+const adminBannedIps = new Set();
+const adminFailTracker = new Map(); // ip -> failCount
 const ipAuthTracker = new Map(); // ip -> { failCount, cooldownUntil, blockedUntil }
 
 function getClientIp(req) {
@@ -317,7 +321,6 @@ function getIpSecurityStatus(ip) {
     const rec = ipAuthTracker.get(ip);
     if (!rec) return { blocked: false, waitSec: 0, failCount: 0 };
 
-    // 1. 檢查是否處於「錯滿10次封鎖30分鐘」期間
     if (rec.blockedUntil && now < rec.blockedUntil) {
         return {
             blocked: true,
@@ -327,13 +330,11 @@ function getIpSecurityStatus(ip) {
         };
     }
 
-    // 30 分鐘封鎖期已過，自動解除並重置計數
     if (rec.blockedUntil && now >= rec.blockedUntil) {
         ipAuthTracker.delete(ip);
         return { blocked: false, waitSec: 0, failCount: 0 };
     }
 
-    // 2. 檢查是否處於階梯式冷卻期
     if (rec.cooldownUntil && now < rec.cooldownUntil) {
         return {
             blocked: true,
@@ -355,13 +356,11 @@ function recordAuthFailure(ip) {
     let isIpBanned = false;
 
     if (rec.failCount >= 10) {
-        // 錯誤達 10 次以上：直接封鎖該 IP 30 分鐘 (1800 秒)
         waitSec = 30 * 60;
         rec.blockedUntil = now + waitSec * 1000;
         rec.cooldownUntil = rec.blockedUntil;
         isIpBanned = true;
     } else if (rec.failCount >= 3) {
-        // 錯誤第 3 次等 30 秒，第 4 次 60 秒，第 5 次 120 秒... 錯越多次等越久
         waitSec = 30 * Math.pow(2, rec.failCount - 3);
         rec.cooldownUntil = now + waitSec * 1000;
     }
@@ -375,7 +374,18 @@ function clearAuthFailure(ip) {
 }
 
 // ==========================================
-// 使用者金鑰驗證 + 單機即時即時比對（不快取綁定狀態，確保 Reset 後換集數秒踢）
+// 額度輔助函式（相容舊資料庫文件）
+// ==========================================
+function getSelfUnbindRemain(doc) {
+    return typeof doc.selfUnbindRemain === 'number' ? doc.selfUnbindRemain : 3;
+}
+
+function getForceTransferRemain(doc) {
+    return typeof doc.forceTransferRemain === 'number' ? doc.forceTransferRemain : 1;
+}
+
+// ==========================================
+// 使用者金鑰驗證 + 單機即時比對 + 未解綁移機衝突偵測
 // ==========================================
 const lastUsedThrottle = new Map(); // keyStr -> timestamp
 
@@ -403,7 +413,6 @@ async function validateUserKey(keyStr, deviceId, userAgent = '', allowBind = fal
     if (!cleanKey) return { ok: false, code: 401, error: '請輸入授權金鑰', isWrongKey: false };
     if (!cleanDid) return { ok: false, code: 401, error: '無法識別裝置，請勿使用受限環境開啟', isWrongKey: false };
 
-    // 每次都即時向資料庫比對目前金鑰綁定的 deviceId，確保 Reset 或轉移裝置後舊裝置切換影片立刻失效
     let doc = await dbStore.findKey(cleanKey);
 
     if (!doc) {
@@ -416,16 +425,21 @@ async function validateUserKey(keyStr, deviceId, userAgent = '', allowBind = fal
         return { ok: false, code: 403, error: '此金鑰已過期，請聯繫管理員續約', isWrongKey: false };
     }
 
+    const selfUnbindRemain = getSelfUnbindRemain(doc);
+    const forceTransferRemain = getForceTransferRemain(doc);
+
     // 單一裝置綁定檢查
     if (!doc.deviceId) {
         if (!allowBind) {
-            return { ok: false, code: 401, error: '此金鑰已被重置解綁，請重新驗證啟用', isWrongKey: false };
+            return { ok: false, code: 401, error: '此金鑰已解除綁定，請重新驗證啟用', isWrongKey: false };
         }
         const now = Date.now();
         const updates = {
             deviceId: cleanDid,
             deviceInfo: parseDeviceLabel(userAgent),
-            lastUsedAt: now
+            lastUsedAt: now,
+            selfUnbindRemain,
+            forceTransferRemain
         };
         if (!doc.activatedAt) {
             updates.activatedAt = now;
@@ -436,7 +450,21 @@ async function validateUserKey(keyStr, deviceId, userAgent = '', allowBind = fal
         await dbStore.updateKey(cleanKey, updates);
         doc = { ...doc, ...updates };
     } else if (doc.deviceId !== cleanDid) {
-        return { ok: false, code: 403, error: '此金鑰已綁定其他裝置，目前裝置已失效（如需換機請聯繫管理員 Reset 解綁）', isWrongKey: false };
+        // 偵測到新裝置嘗試登入已綁定金鑰（未解綁狀態）
+        return {
+            ok: false,
+            code: 403,
+            error: forceTransferRemain > 0
+                ? '此金鑰目前綁定於其他裝置（尚有 1 次「未解綁移機」機會可使用）'
+                : '此金鑰已綁定其他裝置，且 1 次未解綁移機額度已用完，請通知管理員協助解綁',
+            isWrongKey: false,
+            conflictType: 'device_bound',
+            canForceTransfer: forceTransferRemain > 0,
+            forceTransferRemain,
+            selfUnbindRemain,
+            oldDeviceInfo: doc.deviceInfo || '未知裝置',
+            alreadyNotified: !!(doc.supportRequest && doc.supportRequest.pending)
+        };
     } else {
         const lastPing = lastUsedThrottle.get(cleanKey) || 0;
         if (Date.now() - lastPing > 5 * 60 * 1000) {
@@ -488,7 +516,6 @@ app.post('/api/auth/verify', async (req, res) => {
     const result = await validateUserKey(key, deviceId, req.headers['user-agent'] || '', true);
 
     if (!result.ok) {
-        // 若為輸入錯誤金鑰，累計該 IP 錯誤次數並計算冷卻/封鎖時間
         if (result.isWrongKey) {
             const penalty = recordAuthFailure(clientIp);
             if (penalty.isIpBanned) {
@@ -516,10 +543,19 @@ app.post('/api/auth/verify', async (req, res) => {
             });
         }
 
-        return res.status(result.code).json({ ok: false, error: result.error, waitSec: 0 });
+        return res.status(result.code).json({
+            ok: false,
+            error: result.error,
+            waitSec: 0,
+            conflictType: result.conflictType || null,
+            canForceTransfer: !!result.canForceTransfer,
+            forceTransferRemain: result.forceTransferRemain ?? 0,
+            selfUnbindRemain: result.selfUnbindRemain ?? 0,
+            oldDeviceInfo: result.oldDeviceInfo || '',
+            alreadyNotified: !!result.alreadyNotified
+        });
     }
 
-    // 驗證成功，清除該 IP 的錯誤紀錄
     clearAuthFailure(clientIp);
 
     const d = result.doc;
@@ -528,10 +564,149 @@ app.post('/api/auth/verify', async (req, res) => {
         key: d.key,
         type: d.type,
         expiresAt: d.expiresAt || null,
-        note: d.note || ''
+        note: d.note || '',
+        selfUnbindRemain: getSelfUnbindRemain(d),
+        forceTransferRemain: getForceTransferRemain(d)
     });
 });
 
+// ==========================================
+// 1. 已登入裝置「自主解綁」（允許 3 次，扣減額度並強制登出）
+// ==========================================
+app.post('/api/auth/self-unbind', requireUserAuth, async (req, res) => {
+    try {
+        const doc = req.userKeyDoc;
+        const remain = getSelfUnbindRemain(doc);
+
+        if (remain <= 0) {
+            return res.status(403).json({
+                ok: false,
+                quotaExhausted: true,
+                selfUnbindRemain: 0,
+                alreadyNotified: !!(doc.supportRequest && doc.supportRequest.pending),
+                error: '自主解綁 3 次額度已全部用完，請點擊「通知管理員」協助解綁'
+            });
+        }
+
+        const nextRemain = remain - 1;
+        await dbStore.updateKey(doc.key, {
+            deviceId: null,
+            deviceInfo: '',
+            selfUnbindRemain: nextRemain,
+            lastUnboundAt: Date.now()
+        });
+
+        res.json({
+            ok: true,
+            selfUnbindRemain: nextRemain,
+            message: `已成功解除本機綁定！您還剩下 ${nextRemain} 次自主解綁機會。`
+        });
+    } catch (e) {
+        res.status(500).json({ ok: false, error: e.message });
+    }
+});
+
+// ==========================================
+// 2. 新裝置「未解綁強制移機」（每組金鑰僅限 1 次，確認後歸 0 並踢掉舊裝置）
+// ==========================================
+app.post('/api/auth/force-transfer', async (req, res) => {
+    try {
+        const { key, deviceId } = req.body || {};
+        const cleanKey = (key || '').trim().toUpperCase();
+        const cleanDid = (deviceId || '').trim();
+        if (!cleanKey || !cleanDid) {
+            return res.status(400).json({ ok: false, error: '缺少金鑰或裝置識別碼' });
+        }
+
+        const doc = await dbStore.findKey(cleanKey);
+        if (!doc) return res.status(403).json({ ok: false, error: '無效的授權金鑰' });
+        if (!doc.isActive) return res.status(403).json({ ok: false, error: '此金鑰已被管理員停用' });
+        if (doc.expiresAt && Date.now() > doc.expiresAt) {
+            return res.status(403).json({ ok: false, error: '此金鑰已過期，請聯繫管理員續約' });
+        }
+
+        const ftRemain = getForceTransferRemain(doc);
+        if (ftRemain <= 0) {
+            return res.status(403).json({
+                ok: false,
+                quotaExhausted: true,
+                forceTransferRemain: 0,
+                alreadyNotified: !!(doc.supportRequest && doc.supportRequest.pending),
+                error: '您的 1 次「未解綁移機」機會已用完，請點擊「通知管理員」協助解綁'
+            });
+        }
+
+        const now = Date.now();
+        const newDeviceInfo = parseDeviceLabel(req.headers['user-agent'] || '');
+        const selfUnbindRemain = getSelfUnbindRemain(doc);
+
+        await dbStore.updateKey(cleanKey, {
+            deviceId: cleanDid,
+            deviceInfo: newDeviceInfo,
+            forceTransferRemain: 0,
+            lastUsedAt: now,
+            lastForceTransferAt: now
+        });
+
+        res.json({
+            ok: true,
+            key: doc.key,
+            type: doc.type,
+            expiresAt: doc.expiresAt || null,
+            note: doc.note || '',
+            selfUnbindRemain,
+            forceTransferRemain: 0,
+            message: '移機成功！原裝置已自動失效，此金鑰的「未解綁移機」次數已歸 0。'
+        });
+    } catch (e) {
+        res.status(500).json({ ok: false, error: e.message });
+    }
+});
+
+// ==========================================
+// 3. 額度用完時「通知管理員」（前提：金鑰存在於資料庫且未停用、未過期）
+// ==========================================
+app.post('/api/auth/request-unbind', async (req, res) => {
+    try {
+        const { key, reason } = req.body || {};
+        const cleanKey = (key || '').trim().toUpperCase();
+        if (!cleanKey) {
+            return res.status(400).json({ ok: false, error: '請先輸入授權金鑰' });
+        }
+
+        const doc = await dbStore.findKey(cleanKey);
+        if (!doc) {
+            return res.status(403).json({ ok: false, error: '資料庫查無此金鑰，無法發送通知' });
+        }
+        if (!doc.isActive) {
+            return res.status(403).json({ ok: false, error: '此金鑰已被管理員停用，無法發送解綁通知' });
+        }
+        if (doc.expiresAt && Date.now() > doc.expiresAt) {
+            return res.status(403).json({ ok: false, error: '此金鑰已過期，請直接聯繫管理員續約' });
+        }
+
+        const selfRemain = getSelfUnbindRemain(doc);
+        const ftRemain = getForceTransferRemain(doc);
+        const cleanReason = (reason || (selfRemain <= 0 ? '自主解綁3次額度已用完' : '未解綁移機1次額度已用完')).trim();
+        const requesterDevice = parseDeviceLabel(req.headers['user-agent'] || '');
+
+        await dbStore.updateKey(cleanKey, {
+            supportRequest: {
+                pending: true,
+                reason: cleanReason,
+                requesterDevice,
+                requestedAt: Date.now()
+            }
+        });
+
+        res.json({
+            ok: true,
+            message: '✅ 已成功發送解綁請求給管理員！管理員於後台審核 Reset 後即可重新登入。'
+        });
+    } catch (e) {
+        res.status(500).json({ ok: false, error: e.message });
+    }
+});
 
 // ==========================================
 // 使用者雲端同步 API（觀看紀錄與我的最愛綁定金鑰）
@@ -542,7 +717,9 @@ app.get('/api/user/data', requireUserAuth, async (req, res) => {
         res.json({
             ok: true,
             favorites: Array.isArray(doc.favorites) ? doc.favorites : [],
-            history: Array.isArray(doc.history) ? doc.history : []
+            history: Array.isArray(doc.history) ? doc.history : [],
+            selfUnbindRemain: getSelfUnbindRemain(doc),
+            forceTransferRemain: getForceTransferRemain(doc)
         });
     } catch (e) {
         res.status(500).json({ error: e.message });
@@ -567,18 +744,53 @@ app.post('/api/user/data', requireUserAuth, async (req, res) => {
 
 // 切換集數／點擊新影片時的即時輕量裝置綁定校驗（僅比對 deviceId，極省資源）
 app.get('/api/auth/check-session', requireUserAuth, (req, res) => {
-    res.json({ ok: true });
+    res.json({
+        ok: true,
+        selfUnbindRemain: getSelfUnbindRemain(req.userKeyDoc),
+        forceTransferRemain: getForceTransferRemain(req.userKeyDoc)
+    });
 });
 
 // ==========================================
 // 最高管理者後台 API (/api/admin/*)
 // ==========================================
 app.post('/api/admin/login', (req, res) => {
+    const clientIp = getClientIp(req);
+
+    // 檢查是否已被列入「錯 3 次強制封鎖 IP」黑名單
+    if (adminBannedIps.has(clientIp)) {
+        return res.status(403).json({
+            ok: false,
+            ipBanned: true,
+            error: `⛔ 您的 IP (${clientIp}) 因連續輸入錯誤達 3 次已被永久封鎖，請更換新 IP 網路後再試！`
+        });
+    }
+
     const { username, password } = req.body || {};
     if (username === ADMIN_USER && password === ADMIN_PASS) {
+        adminFailTracker.delete(clientIp);
         return res.json({ ok: true, token: signAdminToken() });
     }
-    res.status(401).json({ ok: false, error: '帳號或密碼錯誤' });
+
+    const fails = (adminFailTracker.get(clientIp) || 0) + 1;
+    adminFailTracker.set(clientIp, fails);
+
+    if (fails >= 3) {
+        adminBannedIps.add(clientIp);
+        console.warn(`🚨 管理員後台登入連續失敗 3 次，已封鎖 IP: ${clientIp}`);
+        return res.status(403).json({
+            ok: false,
+            ipBanned: true,
+            error: `⛔ 帳號或密碼連續錯誤達 3 次！您的 IP (${clientIp}) 已被直接封鎖，必須更換新 IP 才能再次嘗試。`
+        });
+    }
+
+    const remainTries = 3 - fails;
+    res.status(401).json({
+        ok: false,
+        remainTries,
+        error: `帳號或密碼錯誤（剩餘 ${remainTries} 次機會，錯滿 3 次將直接封鎖此 IP）`
+    });
 });
 
 app.get('/api/admin/keys', requireAdmin, async (req, res) => {
@@ -616,6 +828,9 @@ app.post('/api/admin/keys/generate', requireAdmin, async (req, res) => {
                 deviceId: null,
                 deviceInfo: '',
                 resetCount: 0,
+                selfUnbindRemain: 3,
+                forceTransferRemain: 1,
+                supportRequest: null,
                 note,
                 createdAt: now + i,
                 activatedAt: null,
@@ -648,8 +863,18 @@ app.post('/api/admin/keys/reset-device', requireAdmin, async (req, res) => {
     await dbStore.updateKey(key, {
         deviceId: null,
         deviceInfo: '',
-        resetCount: (doc.resetCount || 0) + 1
+        resetCount: (doc.resetCount || 0) + 1,
+        selfUnbindRemain: 3,
+        forceTransferRemain: 1,
+        supportRequest: null
     });
+    res.json({ ok: true });
+});
+
+app.post('/api/admin/keys/dismiss-request', requireAdmin, async (req, res) => {
+    const { key } = req.body || {};
+    if (!key) return res.status(400).json({ error: '缺少金鑰' });
+    await dbStore.updateKey(key, { supportRequest: null });
     res.json({ ok: true });
 });
 

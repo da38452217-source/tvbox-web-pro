@@ -209,6 +209,15 @@
         .player-box.vertical-fullscreen .custom-controls {
             padding-bottom: max(24px, calc(12px + env(safe-area-inset-bottom))) !important;
         }
+        /* 開啟直式全螢幕（或手機直立觀看非全螢幕）時，隱藏片頭與片尾按鈕，避免擠壓或遮擋左側播放時間 */
+        .player-box.vertical-fullscreen .op-ed-wrap {
+            display: none !important;
+        }
+        @media screen and (orientation: portrait) {
+            body.mobile-mode .player-box:not(.auto-rotate-landscape) .op-ed-wrap {
+                display: none !important;
+            }
+        }
         .active-source-badge {
             font-size: 12px;
             color: #7dd3fc;

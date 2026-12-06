@@ -148,6 +148,16 @@
             font-weight: bold;
             color: #79c0ff;
             cursor: pointer;
+            padding: 3px 6px;
+            border-radius: 4px;
+            background: rgba(56, 139, 253, 0.08);
+            border: 1px dashed rgba(56, 139, 253, 0.3);
+            transition: all 0.15s;
+        }
+        .key-code:hover {
+            background: rgba(56, 139, 253, 0.2);
+            border-color: #388bfd;
+            color: #96d0ff;
         }
         .badge {
             display: inline-block;
@@ -253,7 +263,7 @@
                 </div>
                 <div id="gen-result-wrap" style="display:none; margin-top:10px;">
                     <div style="display:flex; justify-content:space-between; align-items:center;">
-                        <span style="font-size:13px; color:#3fb950; font-weight:bold;">✅ 剛產生的金鑰（可直接複製發放）：</span>
+                        <span style="font-size:13px; color:#3fb950; font-weight:bold;">✅ 剛產生的金鑰（點擊下方任一金鑰或按按鈕複製）：</span>
                         <button class="btn-sm btn-blue" onclick="copyGeneratedKeys()">📋 複製全部新金鑰</button>
                     </div>
                     <textarea id="gen-output" class="gen-output" readonly style="display:block;"></textarea>
@@ -262,7 +272,7 @@
 
             <div class="card">
                 <div class="filter-bar">
-                    <h3 style="margin:0; margin-right:auto;">📋 金鑰清單</h3>
+                    <h3 style="margin:0; margin-right:auto;">📋 金鑰清單 <span style="font-size:12px; color:#8b949e; font-weight:normal;">(💡 點擊任一金鑰文字即可直接複製)</span></h3>
                     <input type="text" id="key-search" placeholder="搜尋金鑰 / 備註 / 裝置..." oninput="renderKeysTable()" style="width:220px;">
                     <select id="key-filter" onchange="renderKeysTable()">
                         <option value="all">顯示全部</option>
@@ -277,7 +287,7 @@
                     <table>
                         <thead>
                             <tr>
-                                <th>金鑰 (點擊複製)</th>
+                                <th>金鑰 (點擊直接複製)</th>
                                 <th>期限類型</th>
                                 <th>狀態</th>
                                 <th>到期時間</th>
@@ -298,7 +308,7 @@
             <div class="card">
                 <h3>📡 隱藏訊號源管理（不進 GitHub，前端 F12 看不到網址）</h3>
                 <p style="font-size:13px; color:#8b949e; line-height:1.6;">
-                    直接上傳您的 <code>20260218.txt</code> 設定檔或貼上 JSON 內容並儲存，即刻存入雲端資料庫並生效，無需重啟 Render。<br>
+                    直接上傳您的 <code>20260218.txt</code> 設定檔或貼上 JSON 內容並儲存，即刻存入雲端資料庫並生效，無需重啟 Render[cite: 13]。<br>
                     一般使用者開啟網頁時會自動取得加密隱藏後的站點列表，完全無需上傳檔案，也無法透過開發者工具竊取真實來源網址。
                 </p>
                 <div class="gen-row">
@@ -482,7 +492,7 @@
 
             const tr = document.createElement('tr');
             tr.innerHTML = `
-                <td><span class="key-code" title="點擊複製" onclick="copyText('${k.key}')">${k.key}</span></td>
+                <td><span class="key-code" title="點擊直接複製" onclick="copyText('${k.key}')">${k.key}</span></td>
                 <td>${typeBadge}</td>
                 <td>${statusBadge}</td>
                 <td style="white-space:nowrap;">${expText}</td>

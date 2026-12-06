@@ -175,6 +175,38 @@
             white-space: nowrap;
         }
         .btn-logout-key:hover { background: #3f1f22; color: #fff; }
+        .auth-extra-actions {
+            display: none;
+            flex-direction: column;
+            gap: 8px;
+            margin-top: 12px;
+        }
+        .auth-extra-actions.show { display: flex; }
+        .btn-force-transfer {
+            width: 100%;
+            padding: 10px 12px;
+            font-size: 13px;
+            font-weight: bold;
+            background: #1f6feb;
+            border: 1px solid #388bfd;
+            border-radius: 8px;
+            color: #fff;
+            cursor: pointer;
+        }
+        .btn-force-transfer:hover { background: #388bfd; }
+        .btn-notify-admin {
+            width: 100%;
+            padding: 10px 12px;
+            font-size: 13px;
+            font-weight: bold;
+            background: #9e6a03;
+            border: 1px solid #d29922;
+            border-radius: 8px;
+            color: #fff;
+            cursor: pointer;
+        }
+        .btn-notify-admin:hover { background: #bb8009; }
+        .btn-notify-admin:disabled { background: #333; border-color: #555; color: #aaa; cursor: default; }
 
         /* 直式全螢幕按鈕（AI短劇專用） */
         #vfs-btn {
@@ -1046,6 +1078,10 @@
             <input type="text" class="auth-input" id="access-key-input" placeholder="請輸入授權金鑰" autocomplete="off" onkeydown="if(event.key==='Enter') submitAccessKey()">
             <button class="auth-submit-btn" id="auth-submit-btn" onclick="submitAccessKey()">驗證並進入</button>
             <div class="auth-err-msg" id="auth-err-msg"></div>
+            <div class="auth-extra-actions" id="auth-extra-actions">
+                <button type="button" class="btn-force-transfer" id="btn-force-transfer" style="display:none;" onclick="doForceTransfer()">🔄 使用「未解綁移機」轉移至此裝置 (限1次)</button>
+                <button type="button" class="btn-notify-admin" id="btn-notify-admin" style="display:none;" onclick="doNotifyAdmin('login_conflict')">📩 通知管理員協助解綁</button>
+            </div>
             <div class="auth-notice-box">
                 ⚠️ <strong>單一裝置綁定提醒：</strong><br>
                 每組金鑰僅限於首次啟用的 1 台裝置使用。請務必使用常用瀏覽器（Chrome / Safari）開啟並加入書籤，<strong>切勿使用無痕模式或 LINE 內建瀏覽器</strong>，以免換機或清除快取導致綁定失效。
@@ -1056,7 +1092,7 @@
 
     <div class="header">
         <span class="auth-pill" id="auth-status-pill" style="display:none;">🔑 驗證中...</span>
-        <button class="btn-logout-key" id="btn-logout-key" onclick="logoutAccessKey()" style="display:none;">🚪 登出</button>
+        <button class="btn-logout-key" id="btn-logout-key" onclick="logoutAccessKey()" style="display:none;">🔓 解除綁定 (3)</button>
         <button class="btn-mode-switch" id="mode-switch-btn" onclick="toggleDeviceMode()">📱 切換手機版</button>
 
         <div class="header-row-selects">
@@ -2071,6 +2107,8 @@
         // 授權金鑰 + 單一裝置綁定 + 冷卻封鎖 + 認證請求封裝
         // ==========================================
         let currentAccessKey = localStorage.getItem('tvbox_access_key') || '';
+        let selfUnbindRemain = 3;
+        let forceTransferRemain = 1;
         let activePlaybackSiteId = '';
         let allKnownSitesMap = new Map();
         let isVerticalFullscreen = false;
@@ -2085,27 +2123,77 @@
             return did;
         }
 
-        function showAuthGate(errorMessage = '') {
+        function resetAuthExtraButtons() {
+            const box = document.getElementById('auth-extra-actions');
+            const ftBtn = document.getElementById('btn-force-transfer');
+            const notifyBtn = document.getElementById('btn-notify-admin');
+            if (box) box.classList.remove('show');
+            if (ftBtn) ftBtn.style.display = 'none';
+            if (notifyBtn) {
+                notifyBtn.style.display = 'none';
+                notifyBtn.disabled = false;
+                notifyBtn.textContent = '📩 通知管理員協助解綁';
+            }
+        }
+
+        function showAuthGate(errorMessage = '', conflictInfo = null) {
             const gate = document.getElementById('auth-gate');
             const errEl = document.getElementById('auth-err-msg');
             if (video && !video.paused) { try { video.pause(); } catch(e) {} }
             if (isFullscreenActive()) exitAllFullscreen();
             if (errEl) errEl.textContent = errorMessage || '';
+            resetAuthExtraButtons();
+
+            if (conflictInfo && conflictInfo.conflictType === 'device_bound') {
+                const box = document.getElementById('auth-extra-actions');
+                const ftBtn = document.getElementById('btn-force-transfer');
+                const notifyBtn = document.getElementById('btn-notify-admin');
+                if (box) box.classList.add('show');
+
+                if (conflictInfo.canForceTransfer) {
+                    if (ftBtn) {
+                        ftBtn.style.display = 'block';
+                        ftBtn.textContent = `🔄 使用「未解綁移機」轉移至此裝置 (剩餘 ${conflictInfo.forceTransferRemain} 次)`;
+                    }
+                } else {
+                    if (notifyBtn) {
+                        notifyBtn.style.display = 'block';
+                        if (conflictInfo.alreadyNotified) {
+                            notifyBtn.disabled = true;
+                            notifyBtn.textContent = '✅ 已通知管理員，請等待後台審核解綁';
+                        } else {
+                            notifyBtn.disabled = false;
+                            notifyBtn.textContent = '📩 移機次數已用完，點此通知管理員解綁';
+                        }
+                    }
+                }
+            }
+
             if (gate) gate.classList.remove('hidden');
             checkSavedAuthLock();
         }
 
         function hideAuthGate() {
             const gate = document.getElementById('auth-gate');
+            resetAuthExtraButtons();
             if (gate) gate.classList.add('hidden');
         }
 
         function updateAuthPillUI(authData) {
             const pill = document.getElementById('auth-status-pill');
             const logoutBtn = document.getElementById('btn-logout-key');
+            if (typeof authData.selfUnbindRemain === 'number') {
+                selfUnbindRemain = authData.selfUnbindRemain;
+            }
+            if (typeof authData.forceTransferRemain === 'number') {
+                forceTransferRemain = authData.forceTransferRemain;
+            }
             if (!pill) return;
             pill.style.display = 'inline-block';
-            if (logoutBtn) logoutBtn.style.display = 'inline-block';
+            if (logoutBtn) {
+                logoutBtn.style.display = 'inline-block';
+                logoutBtn.textContent = `🔓 解除綁定 (${selfUnbindRemain})`;
+            }
             if (authData.type === 'permanent' || !authData.expiresAt) {
                 pill.textContent = '🔑 永久授權';
             } else {
@@ -2114,14 +2202,160 @@
             }
         }
 
-        function logoutAccessKey() {
-            if (!confirm('確定要登出目前的金鑰嗎？')) return;
-            currentAccessKey = '';
-            localStorage.removeItem('tvbox_access_key');
-            document.getElementById('access-key-input').value = '';
-            document.getElementById('auth-status-pill').style.display = 'none';
-            document.getElementById('btn-logout-key').style.display = 'none';
-            showAuthGate('已登出，請輸入授權金鑰');
+        async function logoutAccessKey() {
+            if (!currentAccessKey) return;
+
+            // 若自主解綁 3 次額度已用完（剩餘 0 次），提示可一鍵通知管理員
+            if (selfUnbindRemain <= 0) {
+                const wantNotify = confirm(
+                    '⚠️ 您的「自主解綁」3 次額度已全部用完（剩餘 0 次）！
+
+是否要立即發送「請求協助解綁」通知給管理員？'
+                );
+                if (wantNotify) {
+                    await doNotifyAdmin('self_unbind_exhausted');
+                }
+                return;
+            }
+
+            const nextCount = Math.max(0, selfUnbindRemain - 1);
+            const okConfirm = confirm(
+                `確定要解除本機的金鑰綁定嗎？
+
+• 解除後本裝置將立即登出並回到登入畫面
+• 執行後您的自主解綁次數將剩餘【${nextCount} 次】`
+            );
+            if (!okConfirm) return;
+
+            try {
+                const res = await authFetch('/api/auth/self-unbind', { method: 'POST' });
+                const data = await res.json();
+                if (!res.ok || !data.ok) {
+                    if (data.quotaExhausted) {
+                        selfUnbindRemain = 0;
+                        const btn = document.getElementById('btn-logout-key');
+                        if (btn) btn.textContent = '🔓 解除綁定 (0)';
+                        const wantNotify = confirm(
+                            '⚠️ 您的「自主解綁」3 次額度已全部用完！
+
+是否要立即發送「請求協助解綁」通知給管理員？'
+                        );
+                        if (wantNotify) await doNotifyAdmin('self_unbind_exhausted');
+                    } else {
+                        alert(data.error || '解除綁定失敗');
+                    }
+                    return;
+                }
+
+                alert(`✅ ${data.message}`);
+                currentAccessKey = '';
+                localStorage.removeItem('tvbox_access_key');
+                document.getElementById('access-key-input').value = '';
+                document.getElementById('auth-status-pill').style.display = 'none';
+                document.getElementById('btn-logout-key').style.display = 'none';
+                showAuthGate(`已解除綁定（剩餘 ${data.selfUnbindRemain} 次自主解綁機會），請於新裝置輸入金鑰`);
+            } catch (e) {
+                alert(e.message || '連線失敗');
+            }
+        }
+
+        async function doForceTransfer() {
+            const input = document.getElementById('access-key-input');
+            const cleanKey = (input ? input.value : '').trim().toUpperCase();
+            if (!cleanKey) return alert('請先輸入授權金鑰');
+
+            const ok = confirm(
+                '⚠️ 確認要執行「未解綁強制移機」嗎？
+
+• 每組金鑰僅限使用 1 次，確認後此次數將直接歸 0
+• 原本綁定的舊手機／舊書籤將立即失效
+• 下次若未解綁又要換機，將只能通知管理員協助解綁'
+            );
+            if (!ok) return;
+
+            const ftBtn = document.getElementById('btn-force-transfer');
+            if (ftBtn) { ftBtn.disabled = true; ftBtn.textContent = '移機轉移中...'; }
+
+            try {
+                const res = await fetch('/api/auth/force-transfer', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ key: cleanKey, deviceId: getOrCreateDeviceId() })
+                });
+                const data = await res.json();
+                if (ftBtn) { ftBtn.disabled = false; }
+
+                if (!res.ok || !data.ok) {
+                    showAuthGate(data.error || '移機失敗', {
+                        conflictType: 'device_bound',
+                        canForceTransfer: false,
+                        forceTransferRemain: 0,
+                        alreadyNotified: !!data.alreadyNotified
+                    });
+                    return;
+                }
+
+                alert(`✅ ${data.message}`);
+                currentAccessKey = data.key;
+                localStorage.setItem('tvbox_access_key', currentAccessKey);
+                updateAuthPillUI(data);
+                hideAuthGate();
+                syncUserDataFromServer();
+                await loadHiddenSourcesFromServer(false);
+            } catch (e) {
+                if (ftBtn) { ftBtn.disabled = false; }
+                alert('連線伺服器失敗，請稍後再試');
+            }
+        }
+
+        async function doNotifyAdmin(sourceType = 'login_conflict') {
+            const keyToSend = sourceType === 'self_unbind_exhausted'
+                ? currentAccessKey
+                : (document.getElementById('access-key-input')?.value || '').trim().toUpperCase();
+
+            if (!keyToSend) {
+                alert('請先輸入您的授權金鑰');
+                return;
+            }
+
+            const reasonText = sourceType === 'self_unbind_exhausted'
+                ? '自主解綁 3 次額度已用完，申請協助解綁'
+                : '未解綁移機 1 次額度已用完，申請協助解綁';
+
+            const notifyBtn = document.getElementById('btn-notify-admin');
+            if (notifyBtn) {
+                notifyBtn.disabled = true;
+                notifyBtn.textContent = '發送通知中...';
+            }
+
+            try {
+                const res = await fetch('/api/auth/request-unbind', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ key: keyToSend, reason: reasonText })
+                });
+                const data = await res.json();
+                if (!res.ok || !data.ok) {
+                    if (notifyBtn) {
+                        notifyBtn.disabled = false;
+                        notifyBtn.textContent = '📩 通知管理員協助解綁';
+                    }
+                    alert(data.error || '發送通知失敗');
+                    return;
+                }
+
+                if (notifyBtn) {
+                    notifyBtn.disabled = true;
+                    notifyBtn.textContent = '✅ 已成功通知管理員，請等待審核';
+                }
+                alert(data.message);
+            } catch (e) {
+                if (notifyBtn) {
+                    notifyBtn.disabled = false;
+                    notifyBtn.textContent = '📩 通知管理員協助解綁';
+                }
+                alert('連線伺服器失敗，請稍後再試');
+            }
         }
 
         function startAuthLockCountdown(waitSec, isIpBanned = false) {
@@ -2184,13 +2418,22 @@
             };
             const res = await fetch(url, { ...options, headers });
             if (res.status === 401 || res.status === 403) {
-                let errMsg = '授權已失效，請重新驗證金鑰';
+                // 若為自主解綁額度耗盡的業務回應，交由呼叫端處理通知管理員提示
                 try {
-                    const errJson = await res.clone().json();
-                    if (errJson && errJson.error) errMsg = errJson.error;
-                } catch (e) {}
-                showAuthGate(errMsg);
-                throw new Error(errMsg);
+                    const cloned = await res.clone().json();
+                    if (cloned && cloned.quotaExhausted) {
+                        return res;
+                    }
+                    const errMsg = (cloned && cloned.error) ? cloned.error : '授權已失效，請重新驗證金鑰';
+                    showAuthGate(errMsg);
+                    throw new Error(errMsg);
+                } catch (e) {
+                    if (e.message && e.message !== 'Unexpected end of JSON input') {
+                        throw e;
+                    }
+                    showAuthGate('授權已失效，請重新驗證金鑰');
+                    throw new Error('授權已失效，請重新驗證金鑰');
+                }
             }
             return res;
         }
@@ -2216,7 +2459,7 @@
                 if (btn) { btn.disabled = false; btn.textContent = '驗證並進入'; }
 
                 if (!res.ok || !data.ok) {
-                    showAuthGate(data.error || '驗證失敗');
+                    showAuthGate(data.error || '驗證失敗', data);
                     if (data.waitSec && data.waitSec > 0) {
                         startAuthLockCountdown(data.waitSec, !!data.isIpBanned);
                     }
@@ -3169,6 +3412,14 @@
                 const res = await authFetch('/api/user/data');
                 const data = await res.json();
                 if (data.ok) {
+                    if (typeof data.selfUnbindRemain === 'number') {
+                        selfUnbindRemain = data.selfUnbindRemain;
+                        const logoutBtn = document.getElementById('btn-logout-key');
+                        if (logoutBtn) logoutBtn.textContent = `🔓 解除綁定 (${selfUnbindRemain})`;
+                    }
+                    if (typeof data.forceTransferRemain === 'number') {
+                        forceTransferRemain = data.forceTransferRemain;
+                    }
                     const serverFavs = Array.isArray(data.favorites) ? data.favorites : [];
                     const serverHist = Array.isArray(data.history) ? data.history : [];
 

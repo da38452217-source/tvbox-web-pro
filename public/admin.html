@@ -13,7 +13,7 @@
             background: #0d1117;
             color: #e6edf3;
         }
-        .container { max-width: 1200px; margin: 0 auto; }
+        .container { max-width: 1280px; margin: 0 auto; }
         .card {
             background: #161b22;
             border: 1px solid #30363d;
@@ -106,6 +106,29 @@
         .stat-num { font-size: 26px; font-weight: bold; color: #58a6ff; }
         .stat-label { font-size: 12px; color: #8b949e; margin-top: 4px; }
 
+        /* 解綁求助通知橫幅 */
+        .alert-requests-card {
+            background: #281618;
+            border: 1px solid #f85149;
+            border-radius: 10px;
+            padding: 16px 20px;
+            margin-bottom: 20px;
+            display: none;
+        }
+        .alert-requests-card.show { display: block; }
+        .req-item-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            background: #161b22;
+            border: 1px solid #492326;
+            padding: 10px 14px;
+            border-radius: 8px;
+            margin-top: 8px;
+        }
+
         .gen-row {
             display: flex;
             flex-wrap: wrap;
@@ -142,6 +165,9 @@
             vertical-align: middle;
         }
         th { color: #8b949e; font-weight: 600; white-space: nowrap; }
+        tr.has-support-req {
+            background: rgba(248, 81, 73, 0.08);
+        }
         .key-code {
             font-family: monospace;
             font-size: 13px;
@@ -153,6 +179,7 @@
             background: rgba(56, 139, 253, 0.08);
             border: 1px dashed rgba(56, 139, 253, 0.3);
             transition: all 0.15s;
+            display: inline-block;
         }
         .key-code:hover {
             background: rgba(56, 139, 253, 0.2);
@@ -172,7 +199,23 @@
         .badge-gray { background: #21262d; color: #8b949e; border: 1px solid #30363d; }
         .badge-red { background: #2d1215; color: #f85149; border: 1px solid #da3633; }
         .badge-gold { background: #2d2108; color: #e3b341; border: 1px solid #9e6a03; }
+        .badge-pulse {
+            background: #da3633;
+            color: #fff;
+            border: 1px solid #ff7b72;
+            animation: reqPulse 1.3s infinite;
+        }
+        @keyframes reqPulse {
+            0% { box-shadow: 0 0 0 0 rgba(248, 81, 73, 0.7); }
+            70% { box-shadow: 0 0 0 7px rgba(248, 81, 73, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(248, 81, 73, 0); }
+        }
 
+        .quota-pill {
+            font-size: 11px;
+            line-height: 1.5;
+            color: #c9d1d9;
+        }
         .actions-cell { display: flex; gap: 5px; flex-wrap: wrap; }
         .source-chip-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
         .source-chip {
@@ -205,11 +248,11 @@
     <!-- 登入畫面 -->
     <div id="login-view" class="card login-wrap">
         <h2 style="text-align:center;">🔐 最高權限後台登入</h2>
-        <p style="font-size:12px; color:#8b949e; text-align:center;">請輸入 Render 環境變數設定的最高管理者帳密</p>
+        <p style="font-size:12px; color:#8b949e; text-align:center;">連續錯誤 3 次將直接封鎖目前 IP</p>
         <input type="text" id="admin-user" placeholder="管理者帳號" autocomplete="username">
         <input type="password" id="admin-pass" placeholder="管理者密碼" autocomplete="current-password" onkeydown="if(event.key==='Enter') doAdminLogin()">
-        <button class="btn-primary" onclick="doAdminLogin()">登入後台</button>
-        <div id="login-err" style="color:#f85149; font-size:13px; margin-top:10px; text-align:center;"></div>
+        <button class="btn-primary" id="admin-login-btn" onclick="doAdminLogin()">登入後台</button>
+        <div id="login-err" style="color:#f85149; font-size:13px; margin-top:10px; text-align:center; line-height:1.5;"></div>
     </div>
 
     <!-- 主控台畫面 -->
@@ -232,11 +275,20 @@
 
         <!-- 分頁 1：金鑰管理 -->
         <div id="panel-keys">
+            <!-- 使用者解綁求助通知專區 -->
+            <div class="alert-requests-card" id="support-requests-box">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                    <strong style="color:#ff7b72; font-size:15px;">🔔 收到使用者「申請協助解綁」通知 (<span id="req-count">0</span> 筆)</strong>
+                    <span style="font-size:12px; color:#ffa198;">按「審核並 Reset」後將解除舊裝置綁定，並自動補滿 3 次自主解綁與 1 次移機額度</span>
+                </div>
+                <div id="support-requests-list"></div>
+            </div>
+
             <div class="stats-grid">
                 <div class="stat-box"><div class="stat-num" id="st-total">0</div><div class="stat-label">總金鑰數</div></div>
                 <div class="stat-box"><div class="stat-num" style="color:#3fb950;" id="st-bound">0</div><div class="stat-label">已綁定使用中</div></div>
                 <div class="stat-box"><div class="stat-num" style="color:#e3b341;" id="st-unused">0</div><div class="stat-label">全新未使用</div></div>
-                <div class="stat-box"><div class="stat-num" style="color:#f85149;" id="st-disabled">0</div><div class="stat-label">已停用 / 過期</div></div>
+                <div class="stat-box"><div class="stat-num" style="color:#f85149;" id="st-requests">0</div><div class="stat-label">待審核解綁通知</div></div>
             </div>
 
             <div class="card">
@@ -276,6 +328,7 @@
                     <input type="text" id="key-search" placeholder="搜尋金鑰 / 備註 / 裝置..." oninput="renderKeysTable()" style="width:220px;">
                     <select id="key-filter" onchange="renderKeysTable()">
                         <option value="all">顯示全部</option>
+                        <option value="support_req">🔔 申請解綁通知中</option>
                         <option value="active_bound">使用中（已綁定）</option>
                         <option value="unused">全新未使用</option>
                         <option value="disabled">已停用</option>
@@ -292,6 +345,7 @@
                                 <th>狀態</th>
                                 <th>到期時間</th>
                                 <th>綁定裝置 / 最後上線</th>
+                                <th>剩餘額度 (解綁 / 移機)</th>
                                 <th>Reset次數</th>
                                 <th>備註</th>
                                 <th>操作</th>
@@ -308,7 +362,7 @@
             <div class="card">
                 <h3>📡 隱藏訊號源管理（不進 GitHub，前端 F12 看不到網址）</h3>
                 <p style="font-size:13px; color:#8b949e; line-height:1.6;">
-                    直接上傳您的 <code>20260218.txt</code> 設定檔或貼上 JSON 內容並儲存，即刻存入雲端資料庫並生效，無需重啟 Render[cite: 13]。<br>
+                    直接上傳您的 <code>20260218.txt</code> 設定檔或貼上 JSON 內容並儲存，即刻存入雲端資料庫並生效，無需重啟 Render。<br>
                     一般使用者開啟網頁時會自動取得加密隱藏後的站點列表，完全無需上傳檔案，也無法透過開發者工具竊取真實來源網址。
                 </p>
                 <div class="gen-row">
@@ -340,7 +394,7 @@
         el.textContent = msg;
         el.style.background = isError ? '#da3633' : '#238636';
         el.style.display = 'block';
-        setTimeout(() => { el.style.display = 'none'; }, 2800);
+        setTimeout(() => { el.style.display = 'none'; }, 3000);
     }
 
     async function adminFetch(url, options = {}) {
@@ -358,6 +412,7 @@
         const username = document.getElementById('admin-user').value.trim();
         const password = document.getElementById('admin-pass').value;
         const errEl = document.getElementById('login-err');
+        const loginBtn = document.getElementById('admin-login-btn');
         errEl.textContent = '';
 
         try {
@@ -369,6 +424,10 @@
             const data = await res.json();
             if (!res.ok || !data.ok) {
                 errEl.textContent = data.error || '登入失敗';
+                if (data.ipBanned && loginBtn) {
+                    loginBtn.disabled = true;
+                    loginBtn.textContent = '⛔ 目前 IP 已被封鎖';
+                }
                 return;
             }
             adminToken = data.token;
@@ -423,26 +482,64 @@
                 badge.className = 'db-badge local';
                 badge.textContent = '⚠️ 本機測試模式（部署 Render 請設 MONGODB_URI）';
             }
-            updateStats();
+            updateStatsAndRequests();
             renderKeysTable();
         } catch (e) {
             showToast(e.message, true);
         }
     }
 
-    function updateStats() {
+    function updateStatsAndRequests() {
         const now = Date.now();
-        let bound = 0, unused = 0, disabled = 0;
+        let bound = 0, unused = 0;
+        const pendingRequests = [];
+
         allKeysData.forEach(k => {
             const expired = k.expiresAt && now > k.expiresAt;
-            if (!k.isActive || expired) disabled++;
-            else if (k.deviceId) bound++;
-            else unused++;
+            if (k.isActive && !expired) {
+                if (k.deviceId) bound++;
+                else unused++;
+            }
+            if (k.supportRequest && k.supportRequest.pending) {
+                pendingRequests.push(k);
+            }
         });
+
         document.getElementById('st-total').textContent = allKeysData.length;
         document.getElementById('st-bound').textContent = bound;
         document.getElementById('st-unused').textContent = unused;
-        document.getElementById('st-disabled').textContent = disabled;
+        document.getElementById('st-requests').textContent = pendingRequests.length;
+
+        const reqBox = document.getElementById('support-requests-box');
+        const reqList = document.getElementById('support-requests-list');
+        document.getElementById('req-count').textContent = pendingRequests.length;
+
+        if (pendingRequests.length === 0) {
+            reqBox.classList.remove('show');
+            reqList.innerHTML = '';
+        } else {
+            reqBox.classList.add('show');
+            reqList.innerHTML = pendingRequests.map(k => {
+                const req = k.supportRequest || {};
+                const noteText = k.note ? `（備註：${k.note.replace(/</g, '&lt;')}）` : '';
+                return `
+                    <div class="req-item-row">
+                        <div>
+                            <span class="key-code" onclick="copyText('${k.key}')">${k.key}</span>
+                            <span style="font-size:13px; color:#fff; margin-left:8px;">${(req.reason || '請求協助解綁').replace(/</g, '&lt;')}</span>
+                            <span style="font-size:12px; color:#8b949e; margin-left:6px;">${noteText}</span>
+                            <div style="font-size:11px; color:#ffa198; margin-top:4px;">
+                                原綁定：${k.deviceInfo || '無'} ｜ 發送裝置：${req.requesterDevice || '未知'} ｜ 時間：${fmtDate(req.requestedAt)}
+                            </div>
+                        </div>
+                        <div style="display:flex; gap:6px;">
+                            <button class="btn-sm btn-primary" onclick="resetDevice('${k.key}', true)">✅ 審核並 Reset 解綁</button>
+                            <button class="btn-sm" onclick="dismissRequest('${k.key}')">忽略通知</button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
     }
 
     function renderKeysTable() {
@@ -453,6 +550,8 @@
 
         const filtered = allKeysData.filter(k => {
             const expired = !!(k.expiresAt && now > k.expiresAt);
+            const hasReq = !!(k.supportRequest && k.supportRequest.pending);
+            if (filter === 'support_req' && !hasReq) return false;
             if (filter === 'active_bound' && !(k.isActive && !expired && k.deviceId)) return false;
             if (filter === 'unused' && !(k.isActive && !expired && !k.deviceId)) return false;
             if (filter === 'disabled' && k.isActive) return false;
@@ -466,12 +565,14 @@
 
         tbody.innerHTML = '';
         if (filtered.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; color:#8b949e; padding:24px;">目前無符合條件的金鑰</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; color:#8b949e; padding:24px;">目前無符合條件的金鑰</td></tr>';
             return;
         }
 
         filtered.forEach(k => {
             const expired = !!(k.expiresAt && now > k.expiresAt);
+            const hasReq = !!(k.supportRequest && k.supportRequest.pending);
+
             const typeBadge = k.type === 'permanent'
                 ? '<span class="badge badge-gold">永久</span>'
                 : `<span class="badge badge-blue">${k.durationDays || 365} 天</span>`;
@@ -482,6 +583,10 @@
             else if (k.deviceId) statusBadge = '<span class="badge badge-green">已綁定使用中</span>';
             else statusBadge = '<span class="badge badge-gray">未使用</span>';
 
+            if (hasReq) {
+                statusBadge += '<div style="margin-top:4px;"><span class="badge badge-pulse">🔔 請求解綁中</span></div>';
+            }
+
             const expText = k.type === 'permanent'
                 ? '永不過期'
                 : (k.expiresAt ? fmtDate(k.expiresAt) : '首次啟用後起算');
@@ -490,18 +595,29 @@
                 ? `<div>${k.deviceInfo || '已綁定'}</div><div style="font-size:11px; color:#8b949e;">上線: ${fmtDate(k.lastUsedAt)}</div>`
                 : '<span style="color:#6e7681;">尚未綁定</span>';
 
+            const unbindRemain = typeof k.selfUnbindRemain === 'number' ? k.selfUnbindRemain : 3;
+            const transferRemain = typeof k.forceTransferRemain === 'number' ? k.forceTransferRemain : 1;
+            const quotaHtml = `
+                <div class="quota-pill">
+                    自主解綁：<strong style="color:${unbindRemain > 0 ? '#3fb950' : '#f85149'};">${unbindRemain}</strong> / 3<br>
+                    未解移機：<strong style="color:${transferRemain > 0 ? '#58a6ff' : '#f85149'};">${transferRemain}</strong> / 1
+                </div>
+            `;
+
             const tr = document.createElement('tr');
+            if (hasReq) tr.classList.add('has-support-req');
             tr.innerHTML = `
                 <td><span class="key-code" title="點擊直接複製" onclick="copyText('${k.key}')">${k.key}</span></td>
                 <td>${typeBadge}</td>
                 <td>${statusBadge}</td>
                 <td style="white-space:nowrap;">${expText}</td>
                 <td>${devText}</td>
+                <td>${quotaHtml}</td>
                 <td style="text-align:center;">${k.resetCount || 0}</td>
                 <td>${(k.note || '-').replace(/</g, '&lt;')}</td>
                 <td class="actions-cell">
                     <button class="btn-sm ${k.isActive ? 'btn-warn' : 'btn-primary'}" onclick="toggleKey('${k.key}', ${!k.isActive})">${k.isActive ? '停用' : '恢復'}</button>
-                    <button class="btn-sm btn-blue" onclick="resetDevice('${k.key}')" ${k.deviceId ? '' : 'disabled style="opacity:0.4;"'}>Reset解綁</button>
+                    <button class="btn-sm btn-blue" onclick="resetDevice('${k.key}', false)">Reset解綁</button>
                     <button class="btn-sm" onclick="editKey('${k.key}', '${(k.note || '').replace(/'/g, "\\'")}', '${k.type}')">編輯</button>
                     <button class="btn-sm btn-danger" onclick="deleteKey('${k.key}')">刪除</button>
                 </td>
@@ -558,13 +674,22 @@
         loadKeys();
     }
 
-    async function resetDevice(key) {
-        if (!confirm(`確定要解除金鑰 ${key} 的裝置綁定嗎？\n（原手機將立刻失效，且保留原本的到期時間不重算）`)) return;
+    async function resetDevice(key, skipConfirm = false) {
+        if (!skipConfirm && !confirm(`確定要重置並解除金鑰 ${key} 的裝置綁定嗎？\n（原裝置將立刻失效，且會自動補滿 3 次自主解綁與 1 次移機額度）`)) return;
         await adminFetch('/api/admin/keys/reset-device', {
             method: 'POST',
             body: JSON.stringify({ key })
         });
-        showToast(`已 Reset 解綁 ${key}，現在可於新裝置啟用`);
+        showToast(`已 Reset 解綁 ${key} 並重設自主解綁/移機額度！`);
+        loadKeys();
+    }
+
+    async function dismissRequest(key) {
+        await adminFetch('/api/admin/keys/dismiss-request', {
+            method: 'POST',
+            body: JSON.stringify({ key })
+        });
+        showToast(`已忽略金鑰 ${key} 的通知`);
         loadKeys();
     }
 

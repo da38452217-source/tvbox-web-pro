@@ -2208,9 +2208,7 @@
             // 若自主解綁 3 次額度已用完（剩餘 0 次），提示可一鍵通知管理員
             if (selfUnbindRemain <= 0) {
                 const wantNotify = confirm(
-                    '⚠️ 您的「自主解綁」3 次額度已全部用完（剩餘 0 次）！
-
-是否要立即發送「請求協助解綁」通知給管理員？'
+                    '⚠️ 您的「自主解綁」3 次額度已全部用完（剩餘 0 次）！\n\n是否要立即發送「請求協助解綁」通知給管理員？'
                 );
                 if (wantNotify) {
                     await doNotifyAdmin('self_unbind_exhausted');
@@ -2236,9 +2234,7 @@
                         const btn = document.getElementById('btn-logout-key');
                         if (btn) btn.textContent = '🔓 解除綁定 (0)';
                         const wantNotify = confirm(
-                            '⚠️ 您的「自主解綁」3 次額度已全部用完！
-
-是否要立即發送「請求協助解綁」通知給管理員？'
+                            '⚠️ 您的「自主解綁」3 次額度已全部用完！\n\n是否要立即發送「請求協助解綁」通知給管理員？'
                         );
                         if (wantNotify) await doNotifyAdmin('self_unbind_exhausted');
                     } else {
@@ -2265,11 +2261,7 @@
             if (!cleanKey) return alert('請先輸入授權金鑰');
 
             const ok = confirm(
-                '⚠️ 確認要執行「未解綁強制移機」嗎？
-
-• 每組金鑰僅限使用 1 次，確認後此次數將直接歸 0
-• 原本綁定的舊手機／舊書籤將立即失效
-• 下次若未解綁又要換機，將只能通知管理員協助解綁'
+                '⚠️ 確認要執行「未解綁強制移機」嗎？\n\n• 每組金鑰僅限使用 1 次，確認後此次數將直接歸 0\n• 原本綁定的舊手機／舊書籤將立即失效\n• 下次若未解綁又要換機，將只能通知管理員協助解綁'
             );
             if (!ok) return;
 
